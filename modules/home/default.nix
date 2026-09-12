@@ -32,6 +32,7 @@
     ./programs/lutris.nix
     ./programs/nautilus.nix
     ./programs/wework-fix.nix
+    ./fonts.nix
     ./persist.nix
   ];
 
