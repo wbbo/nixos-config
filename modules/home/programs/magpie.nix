@@ -9,6 +9,24 @@ let
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
   '';
 
+  # （codex-*/gemini-*/kimi-*）时把 venv bin 前置到 PATH 再转交 shim：
+    agent_name=""
+    prev=""
+    for arg in "$@"; do
+      case "$prev" in
+        --agent-name) agent_name="$arg" ;;
+      esac
+      case "$arg" in
+        --agent-name=*) agent_name="''${arg#--agent-name=}" ;;
+      esac
+      prev="$arg"
+    done
+    case "$agent_name" in
+      codex-*|gemini-*|kimi-*)
+        ;;
+    esac
+  '';
+
   hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
     set -euo pipefail
 
@@ -231,7 +249,7 @@ in
 {
   # Codex 沙箱依赖 bubblewrap；RTK 需要 ≥0.50 才能支持 Codex hook，而 nixpkgs
   # 当前仅 0.41，故由 Magpie 的官方安装器安装到 ~/.local/bin。
-  home.packages = [ pkgs.bubblewrap ];
+  home.packages = [ pkgs.bubblewrap pkgs.tmux ];
 
   # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
     set -e
@@ -241,9 +259,15 @@ in
     else
       printf '{}\n' > "$CFG"
     fi
-    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" '
+    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" --arg anyteamShim "${anyteamShim}" '
       .language = "chinese"
       | .attribution = {commit: "", pr: "", sessionUrl: false}
+      | .teammateMode = "tmux"
+      | .permissions = (if (.permissions | type) == "object" then .permissions else {} end)
+      | .permissions.allow = (
+          ((.permissions.allow // []) + [
+          ]) | unique
+        )
       | .statusLine = {
           type: "command",
           refreshInterval: 5
@@ -251,7 +275,7 @@ in
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
           ANTHROPIC_REASONING_MODEL: "glm-5.2",
-          DISABLE_AUTO_COMPACT: "0"
+          DISABLE_AUTO_COMPACT: "0",
         })
     ' "$CFG" > "$CFG.tmp.$$"; then
       rm -f "$CFG.tmp.$$"
@@ -300,9 +324,15 @@ def table(parent, name):
 try:
     doc["plan_mode_reasoning_effort"] = "max"
     doc["suppress_unstable_features_warning"] = True
+    # 本仓库 AGENTS.md 约 60KB，Codex 默认 32KB 读断后会告警降级；放宽到 64KB。
+    doc["project_doc_max_bytes"] = 65536
 
     features = table(doc, "features")
     features["goals"] = True
+    # Magpie 的 Codex 状态行 provider（等价于 `magpie codex statusline on`）：
+    # 底栏模型段由 Magpie 按实际路由改写，并显示真实上游账号额度，
+    # 替代依赖 ChatGPT 登录快照的 five-hour-limit/weekly-limit。
+    features["tui_extensions_statusline"] = True
 
     tui = table(doc, "tui")
     for key, value in {
@@ -313,9 +343,8 @@ try:
             "context-used",
             "used-tokens",
             "estimated-thread-cost",
-            "five-hour-limit",
-            "weekly-limit",
         ],
+        "status_line_provider": {"server": "quota_line", "tool": "statusline"},
         "screen_reader_detection_done": True,
         "status_line_use_colors": True,
         "terminal_title": ["activity", "thread-title"],
@@ -325,6 +354,13 @@ try:
         "session_picker_view": "dense",
     }.items():
         tui[key] = value
+
+    servers = table(doc, "mcp_servers")
+    quota = table(servers, "quota_line")
+    quota["command"] = str(Path.home() / ".local" / "bin" / "magpie")
+    quota["args"] = ["statusline", "--codex"]
+    # 不写 env_vars：magpie 默认从 ~/.config/magpie/gateway.json 找本机网关；
+    # 写上 ["MAGPIE_ADDR"] 而环境未设该变量时 codex doctor 会告警缺 env var。
 
     projects = table(doc, "projects")
     for project in ("/home/wbb/code/nixos-config",):
@@ -503,6 +539,27 @@ PY
             if [ "$RTK_NEW" = 1 ]; then
               "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
             fi
+          fi
+        fi
+
+        # （codex-* → Codex CLI，复用本机 Magpie 分组模型；gemini-*/kimi-* 待对应
+        # CLI 安装后可用）。uv tool 安装到 ~/.local/share/uv/tools，可执行软链落
+        # ~/.local/bin；用 nixpkgs 的 uv/python3 绝对路径，不依赖调用方 PATH。
+        # --prerelease=allow：0.8.4 依赖 fastmcp==3.0.0b1。
+        ANYTEAM_OK=0
+          ANYTEAM_OK=1
+        fi
+        if [ "$ANYTEAM_OK" = 0 ]; then
+          for i in 1 2 3; do
+            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+              break
+            fi
+            [ "$i" = 3 ] || sleep 2
+          done
+            :
+          else
+            FAIL=1
           fi
         fi
 
