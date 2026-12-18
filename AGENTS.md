@@ -342,11 +342,33 @@ RTK 的 PreToolUse hook；bili 在 Codex 侧通过 MCP 接入。
 （目录 / git 分支 / 模型+等级 / 上下文进度条+窗口 / cache 命中率 / 花费+耗时）来自
 stdin JSON，`magpie statusline` 的实际路由模型并入模型段（`→ team/model`）、账号额度
 附在行尾；脚本在 Magpie 缺失/超时/网关未运行时静默降级为本地段。Codex 侧
-`codex-settings` 激活钩子声明 Magpie 状态行提供者（`features.tui_extensions_statusline`、
-`tui.status_line_provider`、`mcp_servers.quota_line`），因此 `status_line` 不再含依赖
-ChatGPT 登录的 `five-hour-limit` / `weekly-limit`。状态行属于 Magpie Library 内容
+`codex-settings` 激活钩子优先使用内置 `[tui].status_line`（0.178/0.179 中自定义 provider
+与内置 status_line 互斥，选中 provider 后内置字段不渲染），并清理
+`tui.status_line_provider` / `mcp_servers.quota_line` / `features.tui_extensions_statusline`，
+因此 `status_line` 不再含依赖 ChatGPT 登录的 `five-hour-limit` / `weekly-limit`。
+状态行属于 Magpie Library 内容
 （`~/.claude/skills/agent-statusbar` 软链到 library 源目录），S3 同步有权覆盖本地
 Library（`magpie s3 preview` 可预览）——改 skill 后如需留住改动，注意同步方向并核对。
+
+**Claude Code 路由组与 `/model` 菜单（两分组）**：本机 Magpie 只保留两个公共路由组：
+`group/deepseek-flash`（`inone-qoder-deepseek/qoder-team/dfmodel` →
+`inone-deepseek-deepseek/deepseek-flash` → `deepseek/deepseek-flash`，`routing=free-cheap`）
+与 `group/z.ai`（`zai/glm-5.3-flash`、`zai/glm-5.4`）。`/model` 菜单只有三行：内置 Default
+（`ANTHROPIC_DEFAULT_MODEL=group/deepseek-flash[1m]`）加上 `modelPicker.options` 的两行
+`DeepSeek-Flash`（`group/deepseek-flash[1m]`）与 `z.ai`（`group/z.ai[1m]`），
+`replaceBuiltInOptions: true` 隐藏 Claude 原生档位与 gateway discovery 行；四个
+`ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` 槽位均指向 `group/deepseek-flash[1m]`
+（`ANTHROPIC_DEFAULT_FABLE_MODEL` 显式删除），`ANTHROPIC_SMALL_FAST_MODEL` 同主模型。
+不再为档位建单模型专用组，也不要把 Qoder 路由组写进 `modelPicker.options`（会产生重复行
++ Custom model 追加行）。收敛由 `modules/home/programs/magpie.nix` 的 `claudeModels`
+（`magpie-claude-models` 脚本）幂等执行：先检查 `providers.json` 无残留专用组
+（`deepseek-flash-qoder` / `-official` / `-inone`、`glm-5.3-flash`、`glm-5.4`），有则
+`magpie provider on` + `magpie group rm` 清理；网关被断开时 `magpie claude group/deepseek-flash`
+重连；`magpie visible claude all` 保持全量可见（不写 `visible.claude` 键）；最后用 jq 原子投影
+`~/.claude/settings.json`（当前主模型若属于两个公共组则保留，否则删 `model` 让 Default 生效）。
+Home Manager 激活、`magpie-install` 末尾、`magpie-hooks-watch` 监听
+`~/.claude/settings.json` 与 `~/.config/magpie/{settings,providers}.json` 变化时都会校正，
+避免被 S3 同步或另一台电脑覆盖。
 
 **AI Coding / Agent Teams（claude-anyteam）**：lead 是 Claude Code（Magpie 分组模型），
 `codex-*` / `gemini-*` / `kimi-*` 前缀的 teammate 经 `CLAUDE_CODE_TEAMMATE_COMMAND`
@@ -354,9 +376,9 @@ Library（`magpie s3 preview` 可预览）——改 skill 后如需留住改动�
 未装），`claude-*` 与无前缀走原生 Claude。要点（详见 `doc/ai-coding.md` 与 Magpie
 Library 的 `claude-anyteam` skill）：
 - `claude-settings` 钩子写 `teammateMode="tmux"`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、
-  `CLAUDE_CODE_TEAMMATE_COMMAND=$anyteamShim`、`CLAUDE_ANYTEAM_{,GEMINI_,KIMI_}BINARY`，
-  并把 `permissions.allow` 追加到 14 条（team-agent/patch/roster/kill/prune-dead/config/
-  status/diagnose/visibility-tail + teams/tasks 文件写权限）。shim 仅在路由前缀时把 uv
+  `CLAUDE_CODE_TEAMMATE_COMMAND=$anyteamShim`、`CLAUDE_ANYTEAM_{,GEMINI_,KIMI_}BINARY`；
+  启动方式为 `claude --dangerously-skip-permissions`（fish 别名），因此钩子删除
+  `permissions.allow`、不再维护免确认白名单。shim 仅在路由前缀时把 uv
   tool venv bin 前置进 PATH（spawn shim 的 wrapper MCP 探针需要 venv 里的 `python`）。
   `CLAUDE_CODE_TEAMMATE_COMMAND` 指向 store 路径，`nix flake update` 后 hash 变，
   需再 `./build.sh` 由钩子重写。
@@ -370,9 +392,9 @@ Library 的 `claude-anyteam` skill）：
   <low|medium|high|xhigh>` 写 `~/.claude/teams/<team>/agents/<name>.json`（0.8.4 缺文件
   不报错而静默用 `~/.codex/config.toml` 的 `group/deepseek-flash`），spawn 后
   `team-patch --all-external`，收尾 `shutdown_request` + `team-prune-dead --yes`。
-  模型分组见 `magpie models codex`；推荐 impl=deepseek-flash-inone high、review=glm-5.3-flash
-  high、research=deepseek-flash-official medium。
-- 已实测：HM activate 同步权限；shim 路由带 per-agent 配置；后台 adapter 端到端完成任务
+  模型分组见 `magpie models codex`（两个公共组：`group/deepseek-flash` 与 `group/z.ai`）；
+  推荐 codex 实现/评审都写 `--model group/deepseek-flash` 或 `group/z.ai`，按角色用 `--effort` 区分。
+- 已实测：HM activate 同步设置；shim 路由带 per-agent 配置；后台 adapter 端到端完成任务
   （注册→claim→App Server 写文件→`task_complete`→idle）；测试 team 已清理。Claude Code
   插件（marketplace）未装（安装超时 rc=124），不阻塞；wrapper MCP 诊断报 13/19 工具但实测可用。
 

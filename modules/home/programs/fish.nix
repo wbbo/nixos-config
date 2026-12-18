@@ -66,6 +66,7 @@ in {
       cls = "clear";
       top = "TERM=topm LANG=C command top";
       claude = "claude --dangerously-skip-permissions";
+      codex = "codex --yolo";
       mp = "magpie";
     };
 

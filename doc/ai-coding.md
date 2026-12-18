@@ -63,7 +63,7 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 | `modules/home/programs/magpie.nix` | `anyteamShim`；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、14 条权限白名单、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_ANYTEAM_*_BINARY`；`magpie-install` 的 uv 安装段 |
 | `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链） |
 | `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成（不写 `model`/`ANTHROPIC_BASE_URL`，那两个归 Magpie 自管） |
-| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、状态行 provider、`features.tui_extensions_statusline` |
+| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536` 与内置 `[tui].status_line`，并清理自定义状态行 provider 字段 |
 
 > `CLAUDE_CODE_TEAMMATE_COMMAND` 指向 nix store 里的 shim 路径，**每次
 > `nix flake update` 后 hash 会变** → 需再跑一次 `./build.sh`（激活钩子自动重写
@@ -122,30 +122,59 @@ tarball 下载也不稳，因此暂留在 PyPI 0.8.4。若日后升级，记得�
 
 ### 模型/角色分工（Magpie 分组）
 
+当前 Magpie 只有两个公共路由组：
+
 | 角色 | 分组 | effort | 说明 |
 |---|---|---|---|
-| `codex-impl-*` | `group/deepseek-flash-inone` | high | 写代码/跑测试/提交 |
-| `codex-review-*` | `group/glm-5.3-flash` | high | 异构只读评审（不同厂商，抓偏差） |
-| `codex-research-*` | `group/deepseek-flash-official` | medium | 调研/读代码给结论 |
+| `codex-impl-*` | `group/deepseek-flash` | high | 写代码/跑测试/提交（组内 free-cheap 选最便宜可用） |
+| `codex-review-*` | `group/z.ai` | high | 异构只读评审（GLM-5.3-Flash / 5.4，抓偏差） |
+| `codex-research-*` | `group/deepseek-flash` | medium | 调研/读代码给结论 |
 | `claude-*`（原生） | lead 同款（Agent 的 `model` 参数） | — | 需要大量共享上下文的子任务 |
 
-`group/deepseek-flash-qoder` 是 lead 当前默认所在分组且**没有 effort 档**，teammate 不推荐。
+（表中分组名已随 2026-12-18 晚的两分组收敛更新；旧分组名仅存于历史验证记录。）
 配额：同分组并发 N 个 teammate 会并行消耗同一上游账号；用 `magpie-quota` 看余额，
 high 档重角色别超过 2~3 个并发。
+
+### Claude Code 路由组与 `/model` 菜单（两分组）
+
+Claude Code 只展示两个公共路由组，`/model` 菜单共三行：
+
+| 菜单行 | 模型 id | 说明 |
+|---|---|---|
+| Default（主模型） | `group/deepseek-flash[1m]` | 内置 Default 行，`ANTHROPIC_DEFAULT_MODEL` 指向它 |
+| DeepSeek-Flash | `group/deepseek-flash[1m]` | `modelPicker.options` 第 1 行 |
+| z.ai | `group/z.ai[1m]` | `modelPicker.options` 第 2 行 |
+
+`modelPicker.replaceBuiltInOptions = true` 隐藏 Claude 原生档位与 gateway discovery 行；
+四个 `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` 槽位与 `ANTHROPIC_SMALL_FAST_MODEL`
+均指向 `group/deepseek-flash[1m]`，`ANTHROPIC_DEFAULT_FABLE_MODEL` 显式删除。
+不再为档位建单模型专用组（`deepseek-flash-qoder/-official/-inone`、`glm-5.3-flash`、
+`glm-5.4`）；也不要把 Qoder 组写进 `modelPicker.options`（会重复行 + Custom model 追加行）。
+
+收敛由 `modules/home/programs/magpie.nix` 的 `claudeModels`（`magpie-claude-models` 脚本）执行：
+`providers.json` 若残留那五个专用组则 `magpie provider on` + `magpie group rm` 清掉；
+`ANTHROPIC_BASE_URL` 被断开时 `magpie claude group/deepseek-flash` 重连；
+`magpie visible claude all` 保持全量可见；最后 jq 原子投影 `~/.claude/settings.json`
+（主模型若属于两个公共组则保留，否则删 `model`）。Home Manager 激活、`magpie-install`
+末尾、`magpie-hooks-watch` 监听 `~/.claude/settings.json` 与
+`~/.config/magpie/{settings,providers}.json` 时都会校正，避免被 S3 同步或另一台电脑覆盖。
 
 ## 七、验证结果（2026-12-18 实测）
 
 - **repo → settings 同步**：`nix build --impure --expr '...home.activationPackage'` 构建
-  新 HM 代际并直接跑 `activate`（免 root），`~/.claude/settings.json` 的
-  `permissions.allow` 为 14 条（含 `team-prune-dead`），`teammateMode=tmux`，
-  `CLAUDE_CODE_TEAMMATE_COMMAND` 指向 store shim。
+  新 HM 代际并直接跑 `activate`（免 root），`teammateMode=tmux`，
+  `CLAUDE_CODE_TEAMMATE_COMMAND` 指向 store shim；改用
+  `claude --dangerously-skip-permissions` 后钩子删除 `permissions.allow`
+  （不再维护白名单）。
 - **shim 路由**：`$SHIM --agent-name codex-shimtest --team-name anyteam-smoke` 输出
   `spawn_shim.dispatch route=codex` 并带上 per-agent 配置
   `{"effort":"high","model":"group/deepseek-flash-official"}` → adapter 启动日志
-  `model=group/deepseek-flash-official effort=high`。
+  `model=group/deepseek-flash-official effort=high`（当时分组名，现已合并为
+  `group/deepseek-flash`）。
 - **端到端**：用 `claude_teams.teams.create_team` + `tasks.create_task` 建临时 team，
   后台起 `claude-anyteam --team anyteam-smoke --name codex-smoke --cwd /tmp/anyteam-smoke
-  --model group/deepseek-flash-inone --effort low`：
+  --model group/deepseek-flash-inone --effort low`（当时分组名，现已合并为
+  `group/deepseek-flash`）：
   启动 8 秒内完成 `registration.added` → `task.claimed` → `codex app-server`
   （`codex-cli 0.178.0`）执行命令写出 `/tmp/anyteam-smoke/hello.txt`（17B）→
   `turn_completed structured:true` → `task.completed` → `idle.sent`；lead inbox 收到

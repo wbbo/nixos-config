@@ -254,15 +254,131 @@ normalize_codex_config()
 PY
   '';
 
+  # Claude Code 与 Magpie 路由组保持一致：只保留本机同款的
+  # deepseek-flash、z.ai 两个组；五个单模型专用组永久移除并由本机脚本幂等清理。
+  # Claude 设置用 jq 原子投影，不调用 `magpie claude`，避免 modelPicker 被重写。
+  # 菜单用内置 Default 行承载 DeepSeek-Flash 主模型，另两行直接选择两个路由组。
+  claudeModels = pkgs.writeShellScript "magpie-claude-models" ''
+    set -euo pipefail
+    M="$HOME/.local/bin/magpie"
+    [ -x "$M" ] || exit 0
+    JQ=${pkgs.jq}/bin/jq
+
+    mkdir -p "$HOME/.cache/magpie"
+    exec 9>"$HOME/.cache/magpie/claude-models.lock"
+    ${pkgs.util-linux}/bin/flock 9
+
+    CFG="$HOME/.claude/settings.json"
+    PROVIDERS="$HOME/.config/magpie/providers.json"
+    provider_on() {
+      "$JQ" -e --arg id "$1" 'any(.providers[]; .id == $id and (.off != true))' \
+        "$PROVIDERS" >/dev/null 2>&1
+    }
+
+    groups_ok() {
+      [ -r "$PROVIDERS" ] || return 1
+      provider_on zai || return 1
+      provider_on deepseek || return 1
+      "$JQ" -e '
+        ([.groups[] | select(.hidden != true and
+            (.id == "deepseek-flash-qoder" or .id == "deepseek-flash-official" or
+             .id == "deepseek-flash-inone" or .id == "glm-5.3-flash" or .id == "glm-5.4"))] | length) == 0 and
+        any(.groups[]; .hidden != true and .id == "z.ai") and
+        any(.groups[]; .hidden != true and .id == "deepseek-flash")
+      ' "$PROVIDERS" >/dev/null 2>&1
+    }
+
+    desired_ok() {
+      [ -r "$CFG" ] || return 1
+      [ -r "$HOME/.config/magpie/settings.json" ] || return 1
+      groups_ok || return 1
+      "$JQ" -e '
+        ((.model // "") as $m |
+          ($m == "" or $m == "group/deepseek-flash" or $m == "group/deepseek-flash[1m]" or
+           $m == "group/z.ai" or $m == "group/z.ai[1m]")) and
+        .env.ANTHROPIC_DEFAULT_MODEL == "group/deepseek-flash[1m]" and
+        .env.ANTHROPIC_DEFAULT_OPUS_MODEL == "group/deepseek-flash[1m]" and
+        .env.ANTHROPIC_DEFAULT_SONNET_MODEL == "group/deepseek-flash[1m]" and
+        .env.ANTHROPIC_DEFAULT_HAIKU_MODEL == "group/deepseek-flash[1m]" and
+        .env.ANTHROPIC_SMALL_FAST_MODEL == "group/deepseek-flash[1m]" and
+        .env.ANTHROPIC_DEFAULT_FABLE_MODEL == null and
+        .env.ANTHROPIC_AUTH_TOKEN == "magpie" and
+        (.env.ANTHROPIC_BASE_URL // "") != "" and
+        .modelPicker.replaceBuiltInOptions == true and
+        ((.modelPicker.options // []) | map({model,label,description}) == [
+          {model:"group/deepseek-flash[1m]",label:"DeepSeek-Flash",description:"routing group · via magpie"},
+          {model:"group/z.ai[1m]",label:"z.ai",description:"routing group · via magpie"}
+        ])
+      ' "$CFG" >/dev/null 2>&1 || return 1
+      "$JQ" -e '(.visible.claude // null) == null' \
+        "$HOME/.config/magpie/settings.json" >/dev/null 2>&1
+    }
+
+    desired_ok && exit 0
+
+    if ! groups_ok; then
+      # 与本机保持一致：删除 S3 同步带回来的五个专用组，只保留两个公共组。
+      "$M" provider on zai >/dev/null 2>&1 || true
+      "$M" provider on deepseek >/dev/null 2>&1 || true
+      "$M" group rm \
+        deepseek-flash-qoder \
+        deepseek-flash-official \
+        deepseek-flash-inone \
+        glm-5.3-flash \
+        glm-5.4 >/dev/null 2>&1 || true
+    fi
+
+    # 手动切成 Claude 原生档位或外部覆盖后，网关地址会被移除；先让 Magpie
+    # 重新接上路由，再由下方投影恢复可用组。
+    if ! "$JQ" -e '(.env.ANTHROPIC_BASE_URL // "") != ""' "$CFG" >/dev/null 2>&1; then
+      "$M" claude 'group/deepseek-flash' >/dev/null 2>&1 || true
+    fi
+
+    # Claude 在 Magpie 中显示全部模型（不写 visible.claude 键）；不调用 magpie claude，
+    # 避免它重新生成选项，Claude Code 内只展示两个实际路由组。
+    if ! "$JQ" -e '(.visible.claude // null) == null' \
+      "$HOME/.config/magpie/settings.json" >/dev/null 2>&1; then
+      "$M" visible claude all >/dev/null 2>&1 || true
+    fi
+
+    "$JQ" '
+      (if ((.model // "") == "" or .model == "group/deepseek-flash" or .model == "group/deepseek-flash[1m]" or
+           .model == "group/z.ai" or .model == "group/z.ai[1m]")
+       then .
+       else del(.model) end)
+      | .env.ANTHROPIC_DEFAULT_MODEL = "group/deepseek-flash[1m]"
+      | .env.ANTHROPIC_DEFAULT_OPUS_MODEL = "group/deepseek-flash[1m]"
+      | .env.ANTHROPIC_DEFAULT_SONNET_MODEL = "group/deepseek-flash[1m]"
+      | .env.ANTHROPIC_DEFAULT_HAIKU_MODEL = "group/deepseek-flash[1m]"
+      | .env.ANTHROPIC_SMALL_FAST_MODEL = "group/deepseek-flash[1m]"
+      | del(.env.ANTHROPIC_DEFAULT_FABLE_MODEL)
+      | .env.ANTHROPIC_AUTH_TOKEN = "magpie"
+      | .modelPicker = {
+          replaceBuiltInOptions: true,
+          options: [
+            {model:"group/deepseek-flash[1m]",label:"DeepSeek-Flash",description:"routing group · via magpie"},
+            {model:"group/z.ai[1m]",label:"z.ai",description:"routing group · via magpie"}
+          ]
+        }
+    ' "$CFG" > "$CFG.tmp.$$"
+    "$JQ" -e . "$CFG.tmp.$$" >/dev/null 2>&1
+    chmod --reference="$CFG" "$CFG.tmp.$$" 2>/dev/null || chmod 600 "$CFG.tmp.$$"
+    mv "$CFG.tmp.$$" "$CFG"
+  '';
+
   hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
     set -o pipefail
     ${hookProjector}
+    ${claudeModels}
     ${pkgs.inotify-tools}/bin/inotifywait -m \
       -e close_write,move,create --format '%w%f' \
-      "$HOME" "$HOME/.claude" "$HOME/.codex" |
+      "$HOME" "$HOME/.claude" "$HOME/.codex" "$HOME/.config/magpie" |
       while IFS= read -r file; do
         case "$file" in
           */.claude.json|*/settings.json|*/hooks.json|*/config.toml) ${hookProjector} ;;
+        esac
+        case "$file" in
+          */.claude/settings.json|*/magpie/settings.json|*/magpie/providers.json) ${claudeModels} || true ;;
         esac
       done
   '';
@@ -290,37 +406,20 @@ in
       .language = "chinese"
       | .attribution = {commit: "", pr: "", sessionUrl: false}
       | .teammateMode = "tmux"
-      | .permissions = (if (.permissions | type) == "object" then .permissions else {} end)
-      | .permissions.allow = (
-          ((.permissions.allow // []) + [
-            "Write(~/.claude/teams/**/config.json)",
-            "Write(~/.claude/teams/**/agents/**.json)",
-            "Write(~/.claude/tasks/**)",
-            "Edit(~/.claude/teams/**/config.json)",
-            "Bash(claude-anyteam team-agent *)",
-            "Bash(claude-anyteam team-patch *)",
-            "Bash(claude-anyteam team-roster *)",
-            "Bash(claude-anyteam team-kill *)",
-            "Bash(claude-anyteam team-prune-dead *)",
-            "Bash(claude-anyteam team-config *)",
-            "Bash(claude-anyteam status *)",
-            "Bash(claude-anyteam diagnose *)",
-            "Bash(claude-anyteam visibility-tail *)",
-            "Bash(mkdir -p ~/.claude/teams/**)"
-          ]) | unique
-        )
+      # 始终由 `claude --dangerously-skip-permissions` 启动，不再维护免确认白名单。
+      | if (.permissions | type) == "object" then .permissions |= del(.allow) else . end
+      | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
       | .statusLine = {
           type: "command",
           command: ("node " + $home + "/.claude/skills/agent-statusbar/scripts/statusline-both.js"),
           refreshInterval: 5
         }
+      | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL, .DISABLE_AUTO_COMPACT) else . end
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
-          ANTHROPIC_REASONING_MODEL: "glm-5.2",
           BILI_CLAUDE_UPSTREAM: "http://127.0.0.1:3425",
           CLAUDE_CODE_SUBAGENT_EFFORT: "max",
           CLAUDE_CODE_ATTRIBUTION_HEADER: "0",
-          DISABLE_AUTO_COMPACT: "0",
           CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1",
           CLAUDE_CODE_TEAMMATE_COMMAND: $anyteamShim,
           CLAUDE_ANYTEAM_BINARY: ($home + "/.local/bin/claude-anyteam"),
@@ -334,6 +433,11 @@ in
     ${pkgs.jq}/bin/jq -e . "$CFG.tmp.$$" >/dev/null 2>&1 || { rm -f "$CFG.tmp.$$"; exit 1; }
     chmod --reference="$CFG" "$CFG.tmp.$$" 2>/dev/null || chmod 600 "$CFG.tmp.$$"
     mv "$CFG.tmp.$$" "$CFG"
+  '';
+
+  # 每次 switch 后也收敛一次；Magpie 尚未安装时脚本自行跳过。
+  home.activation.claude-models = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    ${claudeModels} || true
   '';
 
   # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
@@ -379,10 +483,11 @@ try:
 
     features = table(doc, "features")
     features["goals"] = True
-    # Magpie 的 Codex 状态行 provider（等价于 `magpie codex statusline on`）：
-    # 底栏模型段由 Magpie 按实际路由改写，并显示真实上游账号额度，
-    # 替代依赖 ChatGPT 登录快照的 five-hour-limit/weekly-limit。
-    features["tui_extensions_statusline"] = True
+    # Codex 0.178/0.179 中自定义 status line provider 与内置 [tui].status_line
+    # 互斥（选中 provider 后 refresh_provider_footer 直接 return，内置字段整段不渲染），
+    # 因此优先显示内置 status_line，不启用 Magpie 的 Codex provider。
+    if "tui_extensions_statusline" in features:
+        del features["tui_extensions_statusline"]
 
     tui = table(doc, "tui")
     for key, value in {
@@ -394,7 +499,6 @@ try:
             "used-tokens",
             "estimated-thread-cost",
         ],
-        "status_line_provider": {"server": "quota_line", "tool": "statusline"},
         "screen_reader_detection_done": True,
         "status_line_use_colors": True,
         "terminal_title": ["activity", "thread-title"],
@@ -404,13 +508,12 @@ try:
         "session_picker_view": "dense",
     }.items():
         tui[key] = value
+    if "status_line_provider" in tui:
+        del tui["status_line_provider"]
 
     servers = table(doc, "mcp_servers")
-    quota = table(servers, "quota_line")
-    quota["command"] = str(Path.home() / ".local" / "bin" / "magpie")
-    quota["args"] = ["statusline", "--codex"]
-    # 不写 env_vars：magpie 默认从 ~/.config/magpie/gateway.json 找本机网关；
-    # 写上 ["MAGPIE_ADDR"] 而环境未设该变量时 codex doctor 会告警缺 env var。
+    if "quota_line" in servers:
+        del servers["quota_line"]
 
     projects = table(doc, "projects")
     for project in ("/home/wbb/code/nixos-config",):
@@ -720,6 +823,15 @@ PY
         # 首次启动时 magpie.service 因二进制尚不存在而被 ConditionPathExists
         # 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
         systemctl --user start magpie.service --no-block || true
+        # Claude 路由组/菜单在 S3 同步之后收敛，避免被其他电脑的 agents 覆盖；
+        # 需要网关已就绪，短暂等待后执行，失败由 watcher/timer 重试。
+        if [ -x "$HOME/.local/bin/magpie" ]; then
+          for i in 1 2 3 4 5; do
+            ${pkgs.curl}/bin/curl -fsS --max-time 1 http://127.0.0.1:3425/api/hello >/dev/null 2>&1 && break
+            sleep 1
+          done
+          ${claudeModels} || echo "警告: Claude 路由组/菜单收敛失败（稍后由 watcher 重试）"
+        fi
         systemctl --user start claude-onboard.service --no-block || true
         if [ "$FAIL" = 1 ]; then
           sleep 30
