@@ -8,13 +8,20 @@
 # 表现为 VM/Docker 有 DNS (fake-ip) 与 ICMP 但一切 TCP 超时。关闭后 TCP 回归
 # TUN, 由 mixed 栈接管: TCP 走 system 栈 (回写内核本地 listener), UDP 走 gvisor;
 # 该路径所需的 rp_filter loose / trustedInterfaces=[Mihomo] 配套已在 mihomo.nix。
-tun: {auto-redirect: false, auto-detect-interface: true, auto-route: true, device: "Mihomo", dns-hijack: ["any:53"], mtu: 1500, route-exclude-address: ["10.65.0.0/16", "10.65.64.0/20", "192.168.0.0/16", "172.16.0.0/12", "127.0.0.0/8"], stack: "mixed", strict-route: false, enable: true}
+tun: {auto-redirect: false, auto-detect-interface: true, auto-route: true, device: "Mihomo", dns-hijack: ["any:53"], mtu: 1500, route-exclude-address: ["10.65.0.0/16", "192.168.0.0/16", "172.16.0.0/12", "127.0.0.0/8"], stack: "mixed", strict-route: false, enable: true}
 proxies:
 # 订阅: provider1/provider2/... 由 activationScripts 按订阅 URL 列表动态生成
 proxy-providers:
 $PROVIDERS
 # 策略组
-proxy-groups: [{name: PROXY, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|限国外使用|港|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量)).*", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, tolerance: 75, lazy: false, include-all: true, filter: "(?i)^(.*(?:)).*"}]
+proxy-groups:
+  # PROXY 保持延迟选优；过滤营销/不可用节点。服务商节点质量变化时仍会自动回落。
+  # XHTTP_REALITY 在 Linux 上实测吞吐偏低，仅从自动选优中排除；GAME 仍可手动选择。
+  - {name: PROXY, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|限国外使用|港|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, tolerance: 75, lazy: false, include-all: true}
+  # AI: OpenAI/Claude 等拒绝香港出口，单独排除港澳节点，避免 chatgpt.com 403。
+  - {name: AI, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  # GAME: 游戏进程走自建日/美节点（与 provider 订阅节点名保持一致）。
+  - {name: GAME, filter: "(?i)(VISION_REALITY|XHTTP_REALITY|SNI_XHTTP_CDN)", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, lazy: false, include-all: true}
 rules:
   # =============== 本地/调试/管理域名（最高优先级）===============
   - DOMAIN-SUFFIX,nsfocus.com,DIRECT
@@ -30,19 +37,21 @@ rules:
   - IP-CIDR,203.10.97.121/32,DIRECT,no-resolve
 
   # =============== 特定 IP 直连（你的内网）=======================
-  - IP-CIDR,10.65.4.0/23,DIRECT,no-resolve   # 上游 socks 网段
-  - IP-CIDR,10.65.64.0/20,DIRECT,no-resolve  # 本机/155 网段
+  # 10.65.0.0/16 覆盖全部内网（含上游 socks、编译机与 ISID），与 TUN 排除段保持一致。
+  - IP-CIDR,10.65.0.0/16,DIRECT,no-resolve
   - IP-CIDR,206.119.160.196/32,DIRECT,no-resolve
   - IP-CIDR,107.173.146.206/32,DIRECT,no-resolve
   
-  # =============== 特定进程直连（游戏/办公/安全软件）==============
+  # =============== 游戏进程（自建日/美节点）======================
+  - PROCESS-NAME,GTA5_Enhanced.exe,GAME
+  - PROCESS-NAME,FiveM.exe,GAME
+  - PROCESS-NAME,Launcher.exe,GAME
+  - PROCESS-NAME,Wow.exe,GAME
+  - PROCESS-NAME,vcsc.exe,GAME
+  - PROCESS-NAME,Battle.net.exe,GAME
+  - PROCESS-NAME,DarkSoulsII.exe,GAME
+  # =============== 特定进程直连（办公/安全软件）==================
   - PROCESS-NAME,MpDefenderCoreService.exe,DIRECT
-  - PROCESS-NAME,GTA5_Enhanced.exe,DIRECT
-  - PROCESS-NAME,FiveM.exe,DIRECT
-  - PROCESS-NAME,Launcher.exe,DIRECT
-  - PROCESS-NAME,Wow.exe,DIRECT
-  - PROCESS-NAME,vcsc.exe,DIRECT
-  - PROCESS-NAME,Battle.net.exe,DIRECT
   # Dark Souls III: 不直连则落到默认 PROXY 组走 url-test 选的节点, 而多数机场
   # 节点对 UDP 支持差 —— DS3 服务器通信依赖 UDP, 表现为永久卡在"正在登录
   # 游戏服务器"且无报错 (UDP 无连接状态, 超时无声)。实测: 进程只有本地回环
@@ -58,33 +67,88 @@ rules:
   - PROCESS-NAME,AweSun.exe,DIRECT
   - PROCESS-NAME,WeLink.exe,DIRECT
   - PROCESS-NAME,NsfocusVPN.exe,DIRECT
+  - PROCESS-NAME,TrustCyberLink.exe,DIRECT
+  - PROCESS-NAME,sdp_engine.exe,DIRECT
   - PROCESS-NAME,nsvpn.exe,DIRECT
   - PROCESS-NAME,vpn_service.exe,DIRECT
+  # =============== 规则集：私有/局域网/拦截（必须早于宽泛关键词）=====
+  # reject 提前到关键词之前，避免 baidu/microsoft/github 等关键词把广告子域放行。
+  - RULE-SET,private,DIRECT
+  - RULE-SET,reject,REJECT
   # =============== 关键业务域名直连 =============================
   - DOMAIN-KEYWORD,baidu,DIRECT
   - DOMAIN-KEYWORD,deepseek,DIRECT
   - DOMAIN-KEYWORD,mihoyo,DIRECT
   - DOMAIN-KEYWORD,nsfocus,DIRECT
+  # 国际版 B 站必须早于 bilibili 直连关键词
+  - DOMAIN-SUFFIX,bilibili.tv,PROXY
   - DOMAIN-KEYWORD,bilibili,DIRECT
-  - DOMAIN,live.vhall.com,DIRECT
-  - DOMAIN,douyin.com,DIRECT
-  - DOMAIN,zhihu.com,DIRECT
-  - DOMAIN,yxt.com,DIRECT
+  - DOMAIN-SUFFIX,live.vhall.com,DIRECT
+  - DOMAIN-SUFFIX,douyin.com,DIRECT
+  - DOMAIN-SUFFIX,zhihu.com,DIRECT
+  - DOMAIN-SUFFIX,yxt.com,DIRECT
   - DOMAIN-KEYWORD,yunxuetang,DIRECT
   - DOMAIN,api.ejiasu.net,DIRECT
+  # =============== AI 服务（排除港澳节点）=======================
+  # 必须早于 microsoft(DIRECT) 与 google(PROXY) 关键词。
+  - DOMAIN-SUFFIX,chatgpt.com,AI
+  - DOMAIN-SUFFIX,chatgpt.livekit.cloud,AI
+  - DOMAIN-SUFFIX,openai.com,AI
+  - DOMAIN-SUFFIX,oaistatic.com,AI
+  - DOMAIN-SUFFIX,oaiusercontent.com,AI
+  - DOMAIN-SUFFIX,sora.com,AI
+  - DOMAIN-SUFFIX,anthropic.com,AI
+  - DOMAIN-SUFFIX,claude.ai,AI
+  - DOMAIN-SUFFIX,claude.com,AI
+  - DOMAIN-SUFFIX,claudeusercontent.com,AI
+  - DOMAIN-SUFFIX,gemini.google.com,AI
+  - DOMAIN-SUFFIX,gemini.google,AI
+  - DOMAIN-SUFFIX,aistudio.google.com,AI
+  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,AI
+  - DOMAIN-SUFFIX,alkalimakersuite-pa.googleapis.com,AI
+  - DOMAIN-SUFFIX,deepmind.google,AI
+  - DOMAIN-SUFFIX,deepmind.com,AI
+  - DOMAIN-SUFFIX,notebooklm.google.com,AI
+  - DOMAIN-SUFFIX,notebooklm.google,AI
+  - DOMAIN-SUFFIX,bard.google.com,AI
+  - DOMAIN-SUFFIX,labs.google,AI
+  - DOMAIN-SUFFIX,copilot.microsoft.com,AI
+  - DOMAIN-SUFFIX,copilot.cloud.microsoft,AI
+  - DOMAIN-SUFFIX,sydney.bing.com,AI
+  - DOMAIN-SUFFIX,edgeservices.bing.com,AI
+  - DOMAIN-SUFFIX,x.ai,AI
+  - DOMAIN-SUFFIX,api.x.ai,AI
+  - DOMAIN-SUFFIX,grok.com,AI
+  - DOMAIN-SUFFIX,perplexity.ai,AI
+  - DOMAIN-SUFFIX,mistral.ai,AI
+  - DOMAIN-SUFFIX,huggingface.co,AI
+  - DOMAIN-SUFFIX,hf.co,AI
+  - DOMAIN-SUFFIX,cohere.ai,AI
+  - DOMAIN-SUFFIX,cohere.com,AI
+  - DOMAIN-SUFFIX,groq.com,AI
+  - DOMAIN-SUFFIX,together.ai,AI
+  - DOMAIN-SUFFIX,together.xyz,AI
+  - DOMAIN-SUFFIX,openrouter.ai,AI
+  - DOMAIN-SUFFIX,replicate.com,AI
+  - DOMAIN-SUFFIX,fal.ai,AI
+  - DOMAIN-SUFFIX,elevenlabs.io,AI
+  - DOMAIN-SUFFIX,suno.com,AI
+  - DOMAIN-SUFFIX,runwayml.com,AI
+  - DOMAIN-SUFFIX,lumalabs.ai,AI
+  - DOMAIN-SUFFIX,cursor.com,AI
+  - DOMAIN-SUFFIX,api2.cursor.sh,AI
+  - DOMAIN-SUFFIX,codeium.com,AI
+  - DOMAIN-SUFFIX,tabnine.com,AI
+  - DOMAIN-SUFFIX,api.githubcopilot.com,AI
+  - DOMAIN-SUFFIX,githubcopilot.com,AI
   - DOMAIN-KEYWORD,microsoft,DIRECT
   # ===============         google        ========================
   - DOMAIN-KEYWORD,google,PROXY
   - DOMAIN-SUFFIX,gstatic.com,PROXY
   # =============== 特殊代理需求（极少数）========================
   - IP-CIDR,100.21.243.232/32,PROXY,no-resolve
-  - PROCESS-NAME,DarkSoulsII.exe,PROXY
   - DOMAIN-KEYWORD,github,PROXY
   # =============== 规则集（按优先级排序）========================
-  - RULE-SET,reject,REJECT # 广告/跟踪 域名
-  - RULE-SET,private,DIRECT # ← 替代 GEOIP,private，更全面
-  - RULE-SET,lancidr,DIRECT # 局域网 IP
-  - RULE-SET,cncidr,DIRECT # 中国 IP
   - RULE-SET,icloud,DIRECT
   - RULE-SET,apple,DIRECT
   - RULE-SET,direct,DIRECT # 明确直连的域名
@@ -92,6 +156,8 @@ rules:
   - RULE-SET,google,PROXY # Google 全家桶
   - RULE-SET,proxy,PROXY # 明确需代理的域名
   - RULE-SET,telegramcidr,PROXY # Telegram IP
+  - RULE-SET,lancidr,DIRECT # 局域网 IP
+  - RULE-SET,cncidr,DIRECT # 中国 IP
   - MATCH,PROXY # 其他全部走代理
 # 规则集段由 activationScripts 按 mihomo.nix 的规则集清单生成 (envsubst 占位,
 # 规律: 本模板内任何带 $ 的变量文字都会被替换, 注释想提变量名必须去掉 $):

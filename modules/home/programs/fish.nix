@@ -63,7 +63,7 @@ in {
       ":q" = "exit";
       cls = "clear";
       top = "TERM=topm LANG=C command top";
-      cs = "cc-switch";
+      mp = "magpie";
     };
 
     # 独立函数文件 (~/.config/fish/functions/<名>.fish): fish 自动按需加载,

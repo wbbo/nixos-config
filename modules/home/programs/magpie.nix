@@ -1,0 +1,634 @@
+# magpie —— 统一模型网关/路由 CLI（官方 install.sh 安装）
+#
+# 避免下载阻塞 Home Manager 激活。Magpie 自己管理模型、网关和 Library 动态
+# 字段；本模块只补它不负责的稳定字段与 Linux 本机投影。
+{ pkgs, lib, ... }:
+let
+  atlassianMcp = pkgs.writeShellScript "mcp-atlassian-local" ''
+    unset PYTHONPATH
+    exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
+  '';
+
+  hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
+    set -euo pipefail
+
+    # S3 Library 里有两个 Windows 专用 bili hook。Magpie 没有 per-machine hook
+    # override，又会在每次 S3 同步后原样写回，所以这里只对当前 Linux 用户的
+    # agent 配置做幂等投影，不修改共享的 library.json。
+    ${(pkgs.python3.withPackages (ps: [ ps.tomlkit ])).interpreter} - <<'PY'
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import tomlkit
+
+HOME = Path.home()
+WINDOWS_PATH = re.compile(r"[A-Za-z]:[/\\]")
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            tmp.chmod(path.stat().st_mode & 0o777)
+        except FileNotFoundError:
+            tmp.chmod(0o600)
+        tmp.replace(path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def hook_commands(entry: dict) -> list[str]:
+    commands = []
+    if isinstance(entry.get("command"), str):
+        commands.append(entry["command"])
+    for handler in entry.get("hooks") or []:
+        if isinstance(handler, dict) and isinstance(handler.get("command"), str):
+            commands.append(handler["command"])
+    return commands
+
+
+def prune_windows_hooks(doc: dict) -> bool:
+    hooks = doc.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    before = json.dumps(hooks, sort_keys=True, ensure_ascii=False)
+    for event, entries in list(hooks.items()):
+        if not isinstance(entries, list):
+            continue
+        kept = []
+        seen = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                kept.append(entry)
+                continue
+            commands = hook_commands(entry)
+            is_bili = any("billion-context" in command for command in commands)
+            is_windows = any(WINDOWS_PATH.search(command) for command in commands)
+            if is_bili and is_windows:
+                continue
+            if is_bili:
+                key = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+                if key in seen:
+                    continue
+                seen.add(key)
+            kept.append(entry)
+        hooks[event] = kept
+    return json.dumps(hooks, sort_keys=True, ensure_ascii=False) != before
+
+
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+    except Exception as exc:
+        return
+    if not isinstance(doc, dict):
+        return
+    if not prune_windows_hooks(doc):
+        return
+    encoded = (b"\xef\xbb\xbf" if bom else b"") + (
+        json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    ).encode()
+    write_atomic(path, encoded)
+
+
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+    except Exception as exc:
+        return
+    if not isinstance(doc, dict):
+        return
+    servers = doc.get("mcpServers")
+    if not isinstance(servers, dict):
+        return
+    atlassian = servers.get("atlassian")
+    if not isinstance(atlassian, dict):
+        return
+    env = atlassian.get("env")
+    if not isinstance(env, dict) or "PYTHONPATH" not in env:
+        return
+    del env["PYTHONPATH"]
+    encoded = (b"\xef\xbb\xbf" if bom else b"") + (
+        json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    ).encode()
+    write_atomic(path, encoded)
+
+
+def normalize_codex() -> None:
+    path = HOME / ".codex" / "hooks.json"
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+    except Exception as exc:
+        print(f"警告: 跳过 Codex hooks 投影({exc})", file=sys.stderr)
+        return
+    if not isinstance(doc, dict):
+        return
+    before = json.dumps(doc, sort_keys=True, ensure_ascii=False)
+    hooks = doc.get("hooks")
+    if isinstance(hooks, dict):
+        for event in list(hooks):
+            entries = hooks[event]
+            if not isinstance(entries, list):
+                continue
+            hooks[event] = [
+                entry for entry in entries
+                if not any("billion-context" in cmd for cmd in hook_commands(entry))
+            ]
+            if not hooks[event]:
+                del hooks[event]
+    if not hooks:
+        doc.pop("hooks", None)
+    if json.dumps(doc, sort_keys=True, ensure_ascii=False) == before:
+        return
+    encoded = (b"\xef\xbb\xbf" if bom else b"") + (
+        json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    ).encode()
+    write_atomic(path, encoded)
+
+
+def normalize_codex_config() -> None:
+    path = HOME / ".codex" / "config.toml"
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        doc = tomlkit.parse(raw.decode("utf-8-sig"))
+    except Exception as exc:
+        print(f"警告: 跳过 Codex config.toml 投影({exc})", file=sys.stderr)
+        return
+    changed = False
+    hooks = doc.get("hooks")
+    hook_events = set()
+    try:
+        codex_hooks = json.loads(
+            (HOME / ".codex" / "hooks.json").read_text(encoding="utf-8-sig")
+        )
+        hook_events = set((codex_hooks.get("hooks") or {}).keys())
+    except Exception:
+        pass
+    if isinstance(hooks, dict):
+        state = hooks.get("state")
+        if isinstance(state, dict):
+            for key in list(state):
+                if (
+                    "billion-context" in key
+                    or (
+                        ":session_start:" in key
+                        and "hooks.json" in key
+                        and "SessionStart" not in hook_events
+                    )
+                ):
+                    del state[key]
+                    changed = True
+            if not state:
+                del hooks["state"]
+    if not hooks:
+        doc.pop("hooks", None)
+    if not changed:
+        return
+    encoded = (b"\xef\xbb\xbf" if bom else b"") + tomlkit.dumps(doc).encode()
+    write_atomic(path, encoded)
+
+
+normalize_codex()
+normalize_codex_config()
+PY
+  '';
+
+  hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
+    set -o pipefail
+    ${hookProjector}
+    ${pkgs.inotify-tools}/bin/inotifywait -m \
+      -e close_write,move,create --format '%w%f' \
+      while IFS= read -r file; do
+        case "$file" in
+        esac
+      done
+  '';
+
+in
+{
+  # Codex 沙箱依赖 bubblewrap；RTK 需要 ≥0.50 才能支持 Codex hook，而 nixpkgs
+  # 当前仅 0.41，故由 Magpie 的官方安装器安装到 ~/.local/bin。
+  home.packages = [ pkgs.bubblewrap ];
+
+  # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
+    set -e
+    mkdir -p "$(dirname "$CFG")"
+    if [ -f "$CFG" ]; then
+      ${pkgs.jq}/bin/jq -e . "$CFG" >/dev/null 2>&1 || exit 0
+    else
+      printf '{}\n' > "$CFG"
+    fi
+    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" '
+      .language = "chinese"
+      | .attribution = {commit: "", pr: "", sessionUrl: false}
+      | .statusLine = {
+          type: "command",
+          refreshInterval: 5
+        }
+      | .env = ((if (.env | type) == "object" then .env else {} end) + {
+          MCP_TIMEOUT: "60000",
+          ANTHROPIC_REASONING_MODEL: "glm-5.2",
+          DISABLE_AUTO_COMPACT: "0"
+        })
+    ' "$CFG" > "$CFG.tmp.$$"; then
+      rm -f "$CFG.tmp.$$"
+      exit 1
+    fi
+    ${pkgs.jq}/bin/jq -e . "$CFG.tmp.$$" >/dev/null 2>&1 || { rm -f "$CFG.tmp.$$"; exit 1; }
+    chmod --reference="$CFG" "$CFG.tmp.$$" 2>/dev/null || chmod 600 "$CFG.tmp.$$"
+    mv "$CFG.tmp.$$" "$CFG"
+  '';
+
+  # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
+  # model_catalog_json、openai_base_url、model_providers、mcp_servers 和
+  # hooks.state 等 Magpie/Codex 动态字段保持原样。
+  home.activation.codex-settings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    CFG="$HOME/.codex/config.toml"
+    mkdir -p "$(dirname "$CFG")"
+    ${(pkgs.python3.withPackages (ps: [ ps.tomlkit ])).interpreter} - "$CFG" <<'PY'
+import os
+import sys
+from pathlib import Path
+import tempfile
+import tomlkit
+
+path = Path(sys.argv[1])
+if path.exists():
+    raw = path.read_bytes()
+    has_bom = raw.startswith(b"\xef\xbb\xbf")
+    text = raw.decode("utf-8-sig")
+    try:
+        doc = tomlkit.parse(text)
+    except Exception as exc:
+        print(f"警告: 跳过 Codex config.toml 合并({exc})", file=sys.stderr)
+        raise SystemExit(0)
+else:
+    has_bom = False
+    doc = tomlkit.document()
+
+def table(parent, name):
+    value = parent.get(name)
+    if value is None:
+        parent[name] = tomlkit.table()
+    elif not isinstance(value, dict):
+        raise TypeError(f"{name} 不是 TOML 表")
+    return parent[name]
+
+try:
+    doc["plan_mode_reasoning_effort"] = "max"
+    doc["suppress_unstable_features_warning"] = True
+
+    features = table(doc, "features")
+    features["goals"] = True
+
+    tui = table(doc, "tui")
+    for key, value in {
+        "status_line": [
+            "current-dir",
+            "git-branch",
+            "model-with-reasoning",
+            "context-used",
+            "used-tokens",
+            "estimated-thread-cost",
+            "five-hour-limit",
+            "weekly-limit",
+        ],
+        "screen_reader_detection_done": True,
+        "status_line_use_colors": True,
+        "terminal_title": ["activity", "thread-title"],
+        "sidebar_width_percent": 34,
+        "agents_overview_grouping": "project",
+        "resume_cwd": "session",
+        "session_picker_view": "dense",
+    }.items():
+        tui[key] = value
+
+    projects = table(doc, "projects")
+    for project in ("/home/wbb/code/nixos-config",):
+        entry = table(projects, project)
+        entry["trust_level"] = "trusted"
+
+    rendered = tomlkit.dumps(doc)
+except Exception as exc:
+    print(f"警告: 跳过 Codex config.toml 合并({exc})", file=sys.stderr)
+    raise SystemExit(0)
+
+fd, tmp_name = tempfile.mkstemp(prefix=".config.toml.", dir=path.parent)
+tmp = Path(tmp_name)
+try:
+    with os.fdopen(fd, "wb") as stream:
+        if has_bom:
+            stream.write(b"\xef\xbb\xbf")
+        stream.write(rendered.encode("utf-8"))
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        tmp.chmod(path.stat().st_mode & 0o777)
+    except FileNotFoundError:
+        tmp.chmod(0o600)
+    tmp.replace(path)
+except Exception:
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    tmp.unlink(missing_ok=True)
+    raise
+PY
+  '';
+
+  # 同一标记。安装后主动补上该标记，使初始化完成即可直接进入会话。
+    Service = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+        set -o pipefail
+        [ -f "$CFG" ] || { umask 077; printf '{}\n' > "$CFG"; }
+        # 仅处理合法 JSON；保留用户已有字段，不覆盖 Magpie 的接线配置。
+        ${pkgs.jq}/bin/jq -e . "$CFG" >/dev/null 2>&1 || exit 0
+        ${pkgs.jq}/bin/jq -e '.hasCompletedOnboarding == true' "$CFG" >/dev/null 2>&1 && exit 0
+        ${pkgs.jq}/bin/jq '. + {hasCompletedOnboarding: true}' "$CFG" > "$CFG.tmp.$$"
+        ${pkgs.jq}/bin/jq -e '.hasCompletedOnboarding == true' "$CFG.tmp.$$" >/dev/null 2>&1 || exit 1
+        chmod --reference="$CFG" "$CFG.tmp.$$" 2>/dev/null || chmod 600 "$CFG.tmp.$$"
+        mv "$CFG.tmp.$$" "$CFG"
+      '';
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  systemd.user.services.magpie-install = {
+    # 由 timer 拉起，不进入 default.target；否则 Home Manager 激活的 sd-switch
+    # 会等待该 oneshot，超过 HM 的 5 分钟超时后整次用户配置切换失败。
+    Service = {
+      Type = "oneshot";
+      TimeoutStartSec = "20min";
+      ExecStart = pkgs.writeShellScript "install-magpie" ''
+        # 管道失败可见：writeShellScript 无 set -e/pipefail，curl 失败时管道
+        # 经 sh（空 stdin 退 0）会静默成功，必须显式 pipefail。
+        set -o pipefail
+        NEED=0
+        FAIL=0
+
+          fi
+        }
+
+        # --version 同时挡住半截/损坏的旧二进制，避免“文件存在但不可执行”永久跳过安装。
+        MAGPIE_OK=0
+        if [ -x "$HOME/.local/bin/magpie" ] && "$HOME/.local/bin/magpie" --version >/dev/null 2>&1; then
+          MAGPIE_OK=1
+        elif [ -e "$HOME/.local/bin/magpie" ]; then
+          rm -f "$HOME/.local/bin/magpie"
+        fi
+        [ "$MAGPIE_OK" = 1 ] || NEED=1
+
+        fi
+
+        CODEX_OK=0
+        if [ -x "$HOME/.local/bin/codex" ] && "$HOME/.local/bin/codex" --version >/dev/null 2>&1; then
+          CODEX_OK=1
+        fi
+        [ "$CODEX_OK" = 1 ] || NEED=1
+
+        if [ "$NEED" = 1 ]; then
+
+          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:${pkgs.gawk}/bin:${pkgs.gnutar}/bin:${pkgs.gzip}/bin:${pkgs.curl}/bin:${pkgs.jq}/bin:${pkgs.zstd}/bin:$PATH"
+          export CODEX_NON_INTERACTIVE=true
+          echo "==> 后台补装 magpie（官方 install.sh）"
+          echo "--- HOME=$HOME"; ls -la "$HOME/.local/bin/" 2>/dev/null | head -5 || true
+
+          # mihomo 代理探测（127.0.0.1:7890 mix-port）。直连不可达的环境下
+          # 下载 usemagpie.ai / GitHub release；linger 启动早期可能尚未就绪。
+          proxy_args=
+          for i in 1 2 3; do
+            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+              proxy_args="--proxy http://127.0.0.1:7890"
+              break
+            fi
+            [ "$i" = 3 ] || sleep 2
+          done
+
+          if [ "$MAGPIE_OK" = 0 ]; then
+            # --tui 强制终端版（TUI + CLI + Web UI），避免 NixOS 上探测
+            # GTK/WebKitGTK 或调用 apt/dnf/pacman/zypper。
+            ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+              https://usemagpie.ai/install.sh | ${pkgs.coreutils}/bin/timeout 300 ${pkgs.bash}/bin/bash -s -- --tui $proxy_args \
+              || { echo "警告: magpie 安装失败，稍后自动重试（journalctl --user -u magpie-install）"; sleep 30; exit 1; }
+          fi
+
+          [ -x "$HOME/.local/bin/magpie" ] && "$HOME/.local/bin/magpie" --version >/dev/null 2>&1 \
+            || { echo "警告: magpie 安装完成但二进制不可用，稍后自动重试"; exit 1; }
+
+    # 模型路由时，优先使用本机官方发行版即可。禁止其后台再下载一份 2.1.337。
+        FAIL=1
+      fi
+    fi
+          fi
+
+          # Codex：Magpie 目前没有公开的 codex install 子命令，但登录钩子内置的
+          # 官方安装器就是下面的脚本。这里沿用同一来源，避免重复维护第二套逻辑。
+          if [ "$CODEX_OK" = 0 ]; then
+            rm -f "$HOME/.local/bin/codex"
+            echo "==> 由 Magpie 的官方 Codex 安装器补装 Codex CLI"
+            if ! ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 30 --retry 3 --retry-delay 3 --retry-max-time 60 --retry-all-errors -fsSL \
+              https://chatgpt.com/codex/install.sh | ${pkgs.coreutils}/bin/timeout 600 ${pkgs.bash}/bin/bash; then
+              echo "警告: 由 Magpie 安装服务补装 Codex 失败，稍后自动重试（journalctl --user -u magpie-install）"
+              FAIL=1
+            fi
+          fi
+          [ -x "$HOME/.local/bin/codex" ] \
+            || { echo "警告: Codex CLI 二进制未就绪，稍后自动重试"; FAIL=1; }
+        fi
+
+        # RTK：Magpie Library 的 Codex hook 要求 RTK ≥0.50；nixpkgs 的 0.41
+        # 既不支持 `hook codex`，也会被 ~/.local/bin 的官方安装覆盖。这里用
+        # 官方安装脚本落 ~/.local/bin，并让 Library 写入 Codex hook。
+        if [ -x "$HOME/.local/bin/magpie" ]; then
+          for i in 1 2 3; do
+            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+              break
+            fi
+            [ "$i" = 3 ] || sleep 2
+          done
+          RTK_BIN="$HOME/.local/bin/rtk"
+          RTK_NEED=0
+          if [ -x "$RTK_BIN" ]; then
+            RTK_VERSION="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
+            RTK_NEED=$(printf '%s' "$RTK_VERSION" | ${pkgs.gawk}/bin/awk -F. '
+              NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 0; else print 1 }
+              END { if (NR == 0) print 1 }
+            ')
+          else
+            RTK_NEED=1
+          fi
+          if [ "$RTK_NEED" = 1 ]; then
+            echo "==> 安装支持 Codex hook 的 RTK（≥0.50）"
+            if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+              https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh \
+              | ${pkgs.coreutils}/bin/timeout 300 ${pkgs.bash}/bin/bash; then
+              :
+            else
+              echo "警告: RTK 安装失败，稍后自动重试（journalctl --user -u magpie-install）"
+              FAIL=1
+            fi
+          fi
+          if [ -x "$RTK_BIN" ]; then
+            RTK_AFTER="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
+            RTK_NEW=$(printf '%s' "$RTK_AFTER" | ${pkgs.gawk}/bin/awk -F. '
+              NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 1; else print 0 }
+            ')
+            if [ "$RTK_NEW" = 1 ]; then
+              "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
+            fi
+          fi
+        fi
+
+        # billion-context 与 Magpie Library 集成：安装到 ~/.local，供本机
+        # hooks/MCP 的绝对路径使用；已安装时只确保 PATH 链接存在。
+        export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$PATH"
+        if [ -x "$HOME/.local/bin/magpie" ]; then
+          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$PATH"
+          BILI_ROOT="$HOME/.local/lib/node_modules/billion-context"
+          if [ ! -f "$BILI_ROOT/dist/index.js" ]; then
+            mkdir -p "$HOME/.local/lib/node_modules"
+            echo "==> 安装 billion-context（供 bili hooks/MCP 使用）"
+            (cd /tmp && ${pkgs.nodejs}/bin/npm install --prefix "$HOME/.local" billion-context) || FAIL=1
+          fi
+          if [ -f "$BILI_ROOT/dist/index.js" ]; then
+            chmod +x "$BILI_ROOT/dist/index.js"
+            ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili"
+            ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili-proxy"
+            # MCP 的本机启动命令覆盖：不影响 S3 上其他设备的 Windows 命令。
+            "$HOME/.local/bin/magpie" library mcp here bili \
+            "$HOME/.local/bin/magpie" library mcp here atlassian \
+              ${atlassianMcp} >/dev/null 2>&1 || true
+            "$HOME/.local/bin/magpie" library mcp set bili \
+              env=BILI_MCP_PROXY=http://127.0.0.1:18787 >/dev/null 2>&1 || true
+          fi
+        fi
+
+
+        # 本机 hooks 投影：在 S3/Library 回写后再次清理 Windows bili hook。
+        PATH="$HOME/.local/bin:/run/current-system/sw/bin:$PATH"
+        ${hookProjector}
+
+        # S3 同步配置：凭据来自 sops 解密的 /run/secrets（owner=mainUser）。
+        # magpie s3 on 拒绝在 argv 接收 secret/passphrase；stdin 第一行是
+        # secret-access-key，第二行是同步加密 passphrase。
+        S3_AK="/run/secrets/magpie-s3-access-key-id"
+        S3_SK="/run/secrets/magpie-s3-secret-access-key"
+        S3_BUCKET="/run/secrets/magpie-s3-bucket"
+        S3_ENDPOINT="/run/secrets/magpie-s3-endpoint"
+        S3_PASS="/run/secrets/magpie-sync-passphrase"
+        if [ -x "$HOME/.local/bin/magpie" ] && [ -r "$S3_AK" ] && [ -r "$S3_SK" ] && [ -r "$S3_BUCKET" ] && [ -r "$S3_ENDPOINT" ] && [ -r "$S3_PASS" ]; then
+          S3_URL="s3://$(cat "$S3_BUCKET")"
+          S3_ENDPOINT_VALUE="$(cat "$S3_ENDPOINT")"
+          S3_AK_VALUE="$(cat "$S3_AK")"
+          S3_SK_VALUE="$(cat "$S3_SK")"
+          S3_PASS_VALUE="$(cat "$S3_PASS")"
+          S3_STATE="$(printf '%s\n' "$S3_URL" "$S3_ENDPOINT_VALUE" "$S3_AK_VALUE" "$S3_SK_VALUE" "$S3_PASS_VALUE" | ${pkgs.coreutils}/bin/sha256sum | cut -d' ' -f1)"
+          S3_MARKER="$HOME/.local/state/magpie/s3-config.sha256"
+          mkdir -p "$(dirname "$S3_MARKER")"
+          if [ -r "$HOME/.config/magpie/sync.json" ] \
+            && ${pkgs.jq}/bin/jq -e --arg url "$S3_URL" --arg endpoint "$S3_ENDPOINT_VALUE" --arg user "$S3_AK_VALUE" \
+              '.url == $url and .endpoint == $endpoint and .user == $user' \
+              "$HOME/.config/magpie/sync.json" >/dev/null 2>&1 \
+            && [ "$(cat "$S3_MARKER" 2>/dev/null || true)" = "$S3_STATE" ]; then
+            echo "==> Magpie S3 同步配置已是最新"
+          else
+            echo "==> 配置 Magpie S3 同步"
+            if printf '%s\n%s\n' "$S3_SK_VALUE" "$S3_PASS_VALUE" | \
+              "$HOME/.local/bin/magpie" s3 on "$S3_URL" \
+                endpoint="$S3_ENDPOINT_VALUE" \
+                access-key-id="$S3_AK_VALUE" \
+                region=auto; then
+              printf '%s\n' "$S3_STATE" > "$S3_MARKER"
+            else
+              echo "警告: Magpie S3 同步配置失败（journalctl --user -u magpie-install）"
+              FAIL=1
+            fi
+          fi
+        fi
+
+        # 首次启动时 magpie.service 因二进制尚不存在而被 ConditionPathExists
+        # 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
+        systemctl --user start magpie.service --no-block || true
+        if [ "$FAIL" = 1 ]; then
+          sleep 30
+          exit 1
+        fi
+      '';
+    };
+    Install.WantedBy = [ ];
+  };
+
+  systemd.user.timers.magpie-install = {
+    Unit.Description = "定时/开机触发 Magpie 补装与同步配置";
+    Timer = {
+      OnBootSec = "2min";
+      OnUnitInactiveSec = "30min";
+      AccuracySec = "1min";
+      Unit = "magpie-install.service";
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
+  # Magpie 没有 per-machine hook override，因此用轻量路径监视服务把本机投影
+  # 重新收敛，不改共享 library.json，也不影响其他设备。
+  systemd.user.services.magpie-hooks-project = {
+    Unit.Description = "清理 S3 Library 回写的 Windows bili hooks";
+    Service = {
+      Type = "oneshot";
+      ExecStart = hookProjector;
+    };
+    Install.WantedBy = [ ];
+  };
+
+  systemd.user.services.magpie-hooks-watch = {
+    Service = {
+      Type = "simple";
+      ExecStart = hookWatch;
+      Restart = "on-failure";
+      RestartSec = "5s";
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  systemd.user.services.magpie = {
+    Unit = {
+      Description = "magpie model gateway";
+      ConditionPathExists = "%h/.local/bin/magpie";
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = "%h/.local/bin/magpie serve";
+      Environment = [ "DISABLE_AUTOUPDATER=1" ];
+      Restart = "on-failure";
+      RestartSec = "5s";
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+}

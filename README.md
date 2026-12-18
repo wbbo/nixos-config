@@ -114,7 +114,7 @@ sops 会打开 vim，**逐项按文件内注释填写**后保存（`:wq`）。�
 
 - `main-user-password`：登录密码**明文**（系统自动派生哈希，勿自己算）
 - `github-username` / `github-token`：准备 2 的凭据
-- 其余（cc-switch 云同步、mihomo 订阅）按注释填，暂不用可留占位
+- 其余（mihomo 订阅）按注释填，暂不用可留占位
 
 > ✅ 检查：`cat secrets/secrets.yaml` 显示 `ENC[AES256_GCM,...]` 密文即为成功。
 
