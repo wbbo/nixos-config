@@ -76,6 +76,10 @@ let
       libGL
       libxkbcommon
       wayland
+      # 渲染层在运行时 dlopen("libfontconfig.so.1")；缺失时回退硬编码的
+      # /usr/share/fonts 路径（NixOS 不存在）→ "no usable font found" 启动失败。
+      # autoPatchelfHook 不处理 dlopen 的库，必须显式进 wrapper 的 LD_LIBRARY_PATH。
+      fontconfig
     ];
 
     dontUnpack = true;
@@ -88,7 +92,7 @@ let
       cp -a squashfs-root/usr/bin/winc squashfs-root/usr/bin/winc-pty "$out/libexec/winc/"
       cp -a squashfs-root/usr/share "$out/"
       makeWrapper "$out/libexec/winc/winc" "$out/bin/winc" \
-        --prefix LD_LIBRARY_PATH : "$out/libexec/winc:${pkgs.lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.libGL pkgs.libxkbcommon pkgs.wayland ]}"
+        --prefix LD_LIBRARY_PATH : "$out/libexec/winc:${pkgs.lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.libGL pkgs.libxkbcommon pkgs.wayland pkgs.fontconfig ]}"
       makeWrapper "$out/libexec/winc/winc-pty" "$out/bin/winc-pty" \
         --prefix LD_LIBRARY_PATH : "$out/libexec/winc"
       runHook postInstall

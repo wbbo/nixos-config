@@ -10,6 +10,33 @@ let
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
   '';
 
+  # claude-anyteam 的 spawn shim 在拉起外部 CLI teammate 时，会用 PATH 里的
+  # `python` 做 wrapper MCP import 探针、用 `claude-anyteam-wrapper` 做 MCP 入口。
+  # uv tool 的 venv bin 不在 Claude 会话 PATH 中，这里仅在路由前缀
+  # （codex-*/gemini-*/kimi-*）时把 venv bin 前置到 PATH 再转交 shim：
+  # `python` 解析到 venv 内的 python（能 import claude_anyteam），
+  # `claude-anyteam-wrapper` 与 `claude-anyteam` 也能被找到；原生 teammate
+  # 与普通 `claude-*` 队友保持原 PATH 不变。
+  anyteamShim = pkgs.writeShellScript "claude-anyteam-teammate-shim" ''
+    agent_name=""
+    prev=""
+    for arg in "$@"; do
+      case "$prev" in
+        --agent-name) agent_name="$arg" ;;
+      esac
+      case "$arg" in
+        --agent-name=*) agent_name="''${arg#--agent-name=}" ;;
+      esac
+      prev="$arg"
+    done
+    case "$agent_name" in
+      codex-*|gemini-*|kimi-*)
+        export PATH="$HOME/.local/share/uv/tools/claude-anyteam/bin:$HOME/.local/bin:$PATH"
+        ;;
+    esac
+    exec "$HOME/.local/bin/claude-anyteam-spawn-shim" "$@"
+  '';
+
   hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
     set -euo pipefail
 
@@ -244,7 +271,9 @@ in
 {
   # Codex 沙箱依赖 bubblewrap；RTK 需要 ≥0.50 才能支持 Codex hook，而 nixpkgs
   # 当前仅 0.41，故由 Magpie 的官方安装器安装到 ~/.local/bin。
-  home.packages = [ pkgs.bubblewrap ];
+  # tmux：Claude Code Agent Teams 的 teammateMode="tmux" 需要它给外部 CLI teammate
+  # 开独立 pane（niri 会话没有 tmux，供 claude-anyteam/原生 teammate 使用）。
+  home.packages = [ pkgs.bubblewrap pkgs.tmux ];
 
   # 只合并 Magpie 不管理的 Claude Code 稳定设置；不覆盖 model/env 路由字段或
   # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
@@ -257,9 +286,29 @@ in
     else
       printf '{}\n' > "$CFG"
     fi
-    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" '
+    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" --arg anyteamShim "${anyteamShim}" '
       .language = "chinese"
       | .attribution = {commit: "", pr: "", sessionUrl: false}
+      | .teammateMode = "tmux"
+      | .permissions = (if (.permissions | type) == "object" then .permissions else {} end)
+      | .permissions.allow = (
+          ((.permissions.allow // []) + [
+            "Write(~/.claude/teams/**/config.json)",
+            "Write(~/.claude/teams/**/agents/**.json)",
+            "Write(~/.claude/tasks/**)",
+            "Edit(~/.claude/teams/**/config.json)",
+            "Bash(claude-anyteam team-agent *)",
+            "Bash(claude-anyteam team-patch *)",
+            "Bash(claude-anyteam team-roster *)",
+            "Bash(claude-anyteam team-kill *)",
+            "Bash(claude-anyteam team-prune-dead *)",
+            "Bash(claude-anyteam team-config *)",
+            "Bash(claude-anyteam status *)",
+            "Bash(claude-anyteam diagnose *)",
+            "Bash(claude-anyteam visibility-tail *)",
+            "Bash(mkdir -p ~/.claude/teams/**)"
+          ]) | unique
+        )
       | .statusLine = {
           type: "command",
           command: ("node " + $home + "/.claude/skills/agent-statusbar/scripts/statusline-both.js"),
@@ -271,7 +320,12 @@ in
           BILI_CLAUDE_UPSTREAM: "http://127.0.0.1:3425",
           CLAUDE_CODE_SUBAGENT_EFFORT: "max",
           CLAUDE_CODE_ATTRIBUTION_HEADER: "0",
-          DISABLE_AUTO_COMPACT: "0"
+          DISABLE_AUTO_COMPACT: "0",
+          CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1",
+          CLAUDE_CODE_TEAMMATE_COMMAND: $anyteamShim,
+          CLAUDE_ANYTEAM_BINARY: ($home + "/.local/bin/claude-anyteam"),
+          CLAUDE_ANYTEAM_GEMINI_BINARY: ($home + "/.local/bin/gemini-anyteam"),
+          CLAUDE_ANYTEAM_KIMI_BINARY: ($home + "/.local/bin/kimi-anyteam")
         })
     ' "$CFG" > "$CFG.tmp.$$"; then
       rm -f "$CFG.tmp.$$"
@@ -320,9 +374,15 @@ def table(parent, name):
 try:
     doc["plan_mode_reasoning_effort"] = "max"
     doc["suppress_unstable_features_warning"] = True
+    # 本仓库 AGENTS.md 约 60KB，Codex 默认 32KB 读断后会告警降级；放宽到 64KB。
+    doc["project_doc_max_bytes"] = 65536
 
     features = table(doc, "features")
     features["goals"] = True
+    # Magpie 的 Codex 状态行 provider（等价于 `magpie codex statusline on`）：
+    # 底栏模型段由 Magpie 按实际路由改写，并显示真实上游账号额度，
+    # 替代依赖 ChatGPT 登录快照的 five-hour-limit/weekly-limit。
+    features["tui_extensions_statusline"] = True
 
     tui = table(doc, "tui")
     for key, value in {
@@ -333,9 +393,8 @@ try:
             "context-used",
             "used-tokens",
             "estimated-thread-cost",
-            "five-hour-limit",
-            "weekly-limit",
         ],
+        "status_line_provider": {"server": "quota_line", "tool": "statusline"},
         "screen_reader_detection_done": True,
         "status_line_use_colors": True,
         "terminal_title": ["activity", "thread-title"],
@@ -345,6 +404,13 @@ try:
         "session_picker_view": "dense",
     }.items():
         tui[key] = value
+
+    servers = table(doc, "mcp_servers")
+    quota = table(servers, "quota_line")
+    quota["command"] = str(Path.home() / ".local" / "bin" / "magpie")
+    quota["args"] = ["statusline", "--codex"]
+    # 不写 env_vars：magpie 默认从 ~/.config/magpie/gateway.json 找本机网关；
+    # 写上 ["MAGPIE_ADDR"] 而环境未设该变量时 codex doctor 会告警缺 env var。
 
     projects = table(doc, "projects")
     for project in ("/home/wbb/code/nixos-config",):
@@ -551,6 +617,32 @@ PY
             if [ "$RTK_NEW" = 1 ]; then
               "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
             fi
+          fi
+        fi
+
+        # claude-anyteam：Claude Code Agent Teams 的外部 CLI teammate 适配器
+        # （codex-* → Codex CLI，复用本机 Magpie 分组模型；gemini-*/kimi-* 待对应
+        # CLI 安装后可用）。uv tool 安装到 ~/.local/share/uv/tools，可执行软链落
+        # ~/.local/bin；用 nixpkgs 的 uv/python3 绝对路径，不依赖调用方 PATH。
+        # --prerelease=allow：0.8.4 依赖 fastmcp==3.0.0b1。
+        ANYTEAM_OK=0
+        if [ -x "$HOME/.local/bin/claude-anyteam" ] && "$HOME/.local/bin/claude-anyteam" --help >/dev/null 2>&1; then
+          ANYTEAM_OK=1
+        fi
+        if [ "$ANYTEAM_OK" = 0 ]; then
+          for i in 1 2 3; do
+            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+              break
+            fi
+            [ "$i" = 3 ] || sleep 2
+          done
+          echo "==> 安装 claude-anyteam（uv tool，经代理）"
+          if ${pkgs.uv}/bin/uv tool install --prerelease=allow --python ${pkgs.python3}/bin/python3 claude-anyteam; then
+            :
+          else
+            echo "警告: claude-anyteam 安装失败，稍后自动重试（journalctl --user -u magpie-install）"
+            FAIL=1
           fi
         fi
 

@@ -68,6 +68,15 @@
       ".cache/magpie"
       ".local/state/magpie"
       ".local/share/magpie"
+      # uv 工具环境：claude-anyteam（Claude Agent Teams 外部 CLI teammate 适配器）
+      # 的 venv 与依赖装在这里，~/.local/bin 下只放软链；不持久化每次重启都得
+      # 由 magpie-install 服务重新下载安装。
+      # 迁移要点（2026-12-18 踩过）: 首次加此项时 impermanence 只创建空的
+      # /persist/home/<user>/.local/share/uv，挂载后 @root 侧已有 venv 立即被
+      # 遮蔽 → claude-anyteam 软链悬空。须先 `cp -a` @root 侧旧内容到
+      # /persist/home/<user>/.local/share/uv（@root 位于 /mnt/btrfs-root/@root）
+      # 再 rebuild/switch；与 Documents / Steam 等其它新持久化目录同理。
+      ".local/share/uv"
       # Winc 编辑器配置与扩展/主题数据（配置为实体文件，运行时会被原子写回）
       ".config/winc"
       # billion-context：二进制安装 + hooks/MCP 状态与缓存（重装后不丢插件）

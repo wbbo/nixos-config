@@ -338,6 +338,44 @@ hook override。`magpie-hooks-project` / `magpie-hooks-watch` 只投影本机
 并去重，不修改共享的 `library.json`，因此不会影响其他设备。Codex 只保留
 RTK 的 PreToolUse hook；bili 在 Codex 侧通过 MCP 接入。
 
+**状态行（agent-statusbar skill）**：Claude 状态行脚本 `statusline-both.js` 的本地段
+（目录 / git 分支 / 模型+等级 / 上下文进度条+窗口 / cache 命中率 / 花费+耗时）来自
+stdin JSON，`magpie statusline` 的实际路由模型并入模型段（`→ team/model`）、账号额度
+附在行尾；脚本在 Magpie 缺失/超时/网关未运行时静默降级为本地段。Codex 侧
+`codex-settings` 激活钩子声明 Magpie 状态行提供者（`features.tui_extensions_statusline`、
+`tui.status_line_provider`、`mcp_servers.quota_line`），因此 `status_line` 不再含依赖
+ChatGPT 登录的 `five-hour-limit` / `weekly-limit`。状态行属于 Magpie Library 内容
+（`~/.claude/skills/agent-statusbar` 软链到 library 源目录），S3 同步有权覆盖本地
+Library（`magpie s3 preview` 可预览）——改 skill 后如需留住改动，注意同步方向并核对。
+
+**AI Coding / Agent Teams（claude-anyteam）**：lead 是 Claude Code（Magpie 分组模型），
+`codex-*` / `gemini-*` / `kimi-*` 前缀的 teammate 经 `CLAUDE_CODE_TEAMMATE_COMMAND`
+指向的 `anyteamShim` 路由到外部 CLI（Codex 默认走 `codex app-server`；gemini/kimi CLI
+未装），`claude-*` 与无前缀走原生 Claude。要点（详见 `doc/ai-coding.md` 与 Magpie
+Library 的 `claude-anyteam` skill）：
+- `claude-settings` 钩子写 `teammateMode="tmux"`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、
+  `CLAUDE_CODE_TEAMMATE_COMMAND=$anyteamShim`、`CLAUDE_ANYTEAM_{,GEMINI_,KIMI_}BINARY`，
+  并把 `permissions.allow` 追加到 14 条（team-agent/patch/roster/kill/prune-dead/config/
+  status/diagnose/visibility-tail + teams/tasks 文件写权限）。shim 仅在路由前缀时把 uv
+  tool venv bin 前置进 PATH（spawn shim 的 wrapper MCP 探针需要 venv 里的 `python`）。
+  `CLAUDE_CODE_TEAMMATE_COMMAND` 指向 store 路径，`nix flake update` 后 hash 变，
+  需再 `./build.sh` 由钩子重写。
+- tmux 由 `home.packages` 提供（`teammateMode="tmux"` 硬依赖），**未 switch 前
+  `command -v tmux` 为空**；`.local/share/uv` 已进 impermanence（uv tool venv 重装保留）。
+- claude-anyteam 由 `magpie-install` 用 `uv tool install --prerelease=allow --python
+  <nixpkgs python3.13> claude-anyteam` 补装（PyPI **0.8.4**，不是 GitHub master：
+  master 才有 `team-kill`、bare-prefix 拒绝、`auto_pickup_next_task`，0.8.4 无）。
+- 流程硬契约：先 `TeamCreate`（无 `config.json` adapter 启动即 `adapter_startup_crash`），
+  spawn 前用 `claude-anyteam team-agent <name> --team <team> --model <分组> --effort
+  <low|medium|high|xhigh>` 写 `~/.claude/teams/<team>/agents/<name>.json`（0.8.4 缺文件
+  不报错而静默用 `~/.codex/config.toml` 的 `group/deepseek-flash`），spawn 后
+  `team-patch --all-external`，收尾 `shutdown_request` + `team-prune-dead --yes`。
+  模型分组见 `magpie models codex`；推荐 impl=deepseek-flash-inone high、review=glm-5.3-flash
+  high、research=deepseek-flash-official medium。
+- 已实测：HM activate 同步权限；shim 路由带 per-agent 配置；后台 adapter 端到端完成任务
+  （注册→claim→App Server 写文件→`task_complete`→idle）；测试 team 已清理。Claude Code
+  插件（marketplace）未装（安装超时 rc=124），不阻塞；wrapper MCP 诊断报 13/19 工具但实测可用。
+
 ## 敏感信息
 
 **所有敏感信息已通过 sops-nix + age 加密管理 (见上方"秘密管理"章节)。** 以下信息不再以明文签入 git:
