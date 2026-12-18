@@ -18,9 +18,7 @@
     ./programs/noctalia-package.nix
     ./programs/neovim.nix
     ./programs/vscode.nix
-    ./programs/cc-switch.nix
-    ./programs/claude.nix
-    ./programs/codex.nix
+    ./programs/magpie.nix
     ./programs/udiskie.nix
     ./programs/java.nix
     ./programs/go.nix

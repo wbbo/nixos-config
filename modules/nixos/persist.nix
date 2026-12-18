@@ -9,9 +9,8 @@
 # 的 createPersistentStorageDirs activation script 负责, 不再手写 tmpfiles。
 # 本文件只保留 impermanence 覆盖不到的部分:
 # - docker 数据目录预建 (数据就在 /persist/docker, 不做挂载遮蔽)
-# (原 cc-switch 手写 bind 已并入 modules/home/persist.nix 的 impermanence
-#  声明 —— cc-switch 虽拒 symlink, 但 impermanence 目录持久化即 bind,
-#  行为等价; 权限按 /persist 源端 0700 wbb 复制)
+# (原工具数据目录手写 bind 已并入 modules/home/persist.nix 的 impermanence
+#  声明；目录级 bind 行为等价，权限按 /persist 源端 0700 wbb 复制)
 { config, lib, pkgs, ... }:
 {
   # uid/gid 分配表持久化 (impermanence): 根分区每次重启重置, 若不持久化

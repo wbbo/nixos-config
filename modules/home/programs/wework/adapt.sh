@@ -40,7 +40,7 @@ CLI_TIMEOUT=300
 log() { printf '%s\n' "$*"; }
 
 # 代理探测: 直连不可达的环境 (github 时通时不通) 需要走 mihomo mix-port。
-# 与本仓库其他安装类服务 (claude/codex/cc-switch) 同一约定; 无代理环境零影响。
+# 与本仓库其他安装类服务 (claude/codex/magpie) 同一约定; 无代理环境零影响。
 setup_proxy() {
   for _ in 1 2 3; do
     if timeout 1 bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then

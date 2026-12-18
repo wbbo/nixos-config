@@ -1,6 +1,6 @@
 # Node 开发环境 —— 系统 nodejs(npm 自带) + pnpm + nvm 多版本管理
 # nvm 是 bash 实现, 用 nvm.fish 插件接入 fish (conf.d 自动加载)
-# nvm/nvm.fish 补装走用户级 systemd 服务 (同 claude.nix): linger 常驻开机即异步拉起,
+# nvm/nvm.fish 补装走用户级 systemd 服务 (同 magpie.nix): linger 常驻开机即异步拉起,
 # 不阻塞启动。曾为 HM 激活钩子 —— boot 期串行下载拖慢激活。
 { pkgs, lib, ... }:
 {

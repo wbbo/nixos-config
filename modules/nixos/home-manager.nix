@@ -3,9 +3,8 @@
 # 仅改 secrets.yaml (sops 层, 不参与 HM 求值) 或外部手动修复后跑 switch,
 # 激活钩子不会重新评估, installNvm 这类
 # "检查外部状态并修复"的钩子 (依赖 $HOME 下文件存在性) 会错过修复窗口
-# (曾例: HM 外部装好 cc-switch 后 S3 一直未配置, 2026-08-23 实测踩坑;
-#  工具补装 + S3 配置已迁到 cc-switch-install 等用户级服务, 见
-#  modules/home/programs/cc-switch.nix, 本脚本 restart 一并覆盖, 见下方)。
+# (曾例: HM 外部装好工具后配置一直未生效, 2026-08-23 实测踩坑;
+#  工具补装已迁到 magpie 用户级服务, 本脚本 restart 一并覆盖, 见下方)。
 # 解法: NixOS activation script 每次 nixos-rebuild switch 无条件执行, 在此
 # restart HM 服务 → 全部激活钩子以最新 secrets 重跑 (幂等, 稳态 <1s)。
 # - 顺序在 setupSecrets 之后: 否则 secrets 轮换时钩子读到旧值 (同 mihomo.nix 先例)
@@ -22,9 +21,9 @@
       /run/current-system/sw/bin/systemctl restart \
         home-manager-${utils.escapeSystemdPath config.mainUser}.service \
         || echo "警告: home-manager-${config.mainUser}.service 重启失败"
-      # 工具补装服务 (claude-install 等) 一并重跑: linger 下用户 manager 常驻,
+      # 工具补装服务 (magpie-install 等) 一并重跑: linger 下用户 manager 常驻,
       # oneshot 只在 boot 拉起一次, unit 未变时 switch 不会重启它 —— 不重启则
-      # secrets 轮换后 S3 重配 / 网络修复后补装重试都错过。--machine 跨用户
+      # secrets 轮换后重配 / 网络修复后补装重试都错过。--machine 跨用户
       # 实例 restart; 幂等 (已装秒退)。boot 早期激活先于 logind 拉起 user
       # manager, 故轮询等 user manager 可连再执行 (seq 60 x sleep 0.5 =
       # 上限 30s, 低配机 user manager 冷启动留余量; switch 场景首圈即命中
@@ -45,9 +44,12 @@
         # seq 60 x sleep 0.5 = 上限 30s
         SOCK_WAIT() { USERCTL list-units --no-legend --no-pager >/dev/null 2>&1; }
         for _ in $(seq 60); do SOCK_WAIT && break || sleep 0.5; done
-        # 补装服务重跑; 撞 systemd reload 窗口失败则等 1s 重试一轮 (见上注释)
-        RESTART_INSTALLERS() { USERCTL restart \
-          claude-install.service codex-install.service cc-switch-install.service; }
+        # 轻量服务同步重启；下载类 magpie 安装只异步触发，避免拖满
+        # Home Manager 5 分钟激活超时。
+        RESTART_INSTALLERS() {
+          USERCTL restart claude-onboard.service nvm-install.service \
+            && USERCTL start magpie-install.service --no-block
+        }
         if SOCK_WAIT && ! RESTART_INSTALLERS; then
           sleep 1; SOCK_WAIT && RESTART_INSTALLERS \
             || echo "警告: 补装服务 restart 失败 (systemd reload 窗口, user units 重载阶段会自动拉起)"

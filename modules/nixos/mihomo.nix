@@ -153,7 +153,7 @@ ${prefillCmds}
       # config 更新后重载 mihomo (绝对路径: activation PATH 无 systemd, 裸命令会 127)
       # 首次安装 (nixos-install chroot) 时 /run/current-system 尚未建立, 热重载无意义, 跳过
       # config 内容未变时跳过 restart: 每次 rebuild 无条件 restart 会重建 TUN 设备与
-      # 策略路由, 窗口内直连流量被墙, 误伤同窗口的下载类激活钩子 (cc-switch/claude/nvm)
+      # 策略路由, 窗口内直连流量被墙, 误伤同窗口的下载类激活钩子 (magpie/nvm)
       # prev 同放 /run: 开机首次生成时 prev 不存在 → try-restart, 但 mihomo 未启动
       # (try-restart 对未运行服务是 no-op), 无副作用
       if [ -x /run/current-system/sw/bin/systemctl ]; then
@@ -229,7 +229,7 @@ ${prefillCmds}
       ];
     };
 
-    # 首次安装后的 HM 激活会触发工具安装钩子 (claude/codex/cc-switch),
+    # 首次安装后的 HM 激活会触发工具安装钩子 (magpie/nvm),
     # 钩子探测 127.0.0.1:7890 走代理下载 —— mihomo 必须先行, 否则直连被墙必失败。
     # After= 仅排序不阻塞: mihomo 起不来 (如 secrets 未初始化, 无订阅配置) 时
     # HM 照常激活, 工具由 timeout 兜底记警告, 初始化 secrets 后 rebuild 补装。

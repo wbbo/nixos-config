@@ -60,7 +60,8 @@ flake.nix                          # 入口: hostName/hostDir 定义 → nixosCo
 - **Wi-Fi 内核模块在 initrd 预加载** (install.sh 生成的 `hardware-configuration.nix` 或 fallback 模板),确保 NetworkManager 在启动早期就能管理无线。
 - **NetworkManager 统一管理网络**, 不使用已废弃的 `networking.wireless.*`。
 - **Snapper 仅保护 `@persist`** (不包括 `@swap`), 保留策略: 12 小时 + 7 天 + 4 周 + 6 月。
-- **家目录持久化使用 [impermanence](https://github.com/nix-community/impermanence)** —— `modules/home/persist.nix` 用 `home.persistence."/persist".directories` 声明 (attr 名为持久化根路径, 不含家目录, 自动拼成 `/persist/home/<mainUser>/<dir>`), boot 期以 root bind mount `~/<dir>` <-> `/persist/home/<mainUser>/<dir>`, 对应用透明、早于登录生效。`.cc-switch` (cc-switch 拒 symlink, impermanence 目录持久化即 bind 满足) 已并入统一声明, 原手写 bind 退役; `modules/nixos/persist.nix` 只保留 `/var/lib/nixos` 持久化、docker 目录预建, 并 mkForce `/` 与 `/persist` 的 `neededForBoot = true` (impermanence 断言要求, fstab 表现为 `x-initrd.mount`)。已有设备从旧 symlink 方案升级为一次性操作, 历史迁移脚本 `migrate-impermanence.sh` 已移除 (使命完成, 全新 install.sh 安装无此问题)。
+- **家目录持久化使用 [impermanence](https://github.com/nix-community/impermanence)** —— `modules/home/persist.nix` 用 `home.persistence."/persist".directories` 声明 (attr 名为持久化根路径, 不含家目录, 自动拼成 `/persist/home/<mainUser>/<dir>`), boot 期以 root bind mount `~/<dir>` <-> `/persist/home/<mainUser>/<dir>`, 对应用透明、早于登录生效。Magpie 配置/状态/库目录已并入统一声明; `modules/nixos/persist.nix` 只保留 `/var/lib/nixos` 持久化、docker 目录预建, 并 mkForce `/` 与 `/persist` 的 `neededForBoot = true` (impermanence 断言要求, fstab 表现为 `x-initrd.mount`)。已有设备从旧 symlink 方案升级为一次性操作, 历史迁移脚本 `migrate-impermanence.sh` 已移除 (使命完成, 全新 install.sh 安装无此问题)。
+- **Winc 编辑器配置** —— Windows 导出文件是 `winc-settings.json`, Linux 实际读取 `~/.config/winc/config.json`; 配置声明在 `modules/home/programs/vscode.nix`, 由 `home.activation.winc-settings` 与现有 JSON 深度合并后原子写入 (不能用只读软链, Winc 运行时会写回配置)。
 - **`.gitignore` 使用白名单模式** —— `*` 拒绝一切, `!` 逐条放行 `.nix`/`.kdl`/`.sh`/`.lock`/`.md` 等。新增文件类型需在 `.gitignore` 中显式放行。
 - **秘密管理使用 sops-nix + SSH host key** —— 敏感信息 (GitHub token、用户密码) 加密管理, 加密密钥为 SSH 主机密钥 (`.sops.yaml` 登记 `ssh-to-age` 转换的 host key 公钥)。部署时 sops-nix 自动用 host key 派生密钥解密到 `/run/secrets/` (tmpfs), 无需单独 age 密钥对。换主机时把新 host key 公钥加入 `.sops.yaml` 并 `sops updatekeys` 重新加密。
 - **主用户名与主机名参数化** —— `options.mainUser` (`modules/nixos/main-user.nix`, 默认 `user`) 是唯一用户名硬编码点, NixOS 层引用 `config.mainUser` (users/greetd/home-manager key), Home Manager 层经 `extraSpecialArgs` 以 `mainUser` 参数传入 (`modules/home/*`)。主机名在 `flake.nix` 的 `let hostName = "nixos"` 定义 (`networking.hostName`、flake 输出 `nixosConfigurations.${hostName}`), 物理目录 `let hostDir = "default"` (`hosts/${hostDir}/`), 二者解耦。install.sh 自动从 flake.nix 读取主机名/主机目录, 用户名/主机名可在 `hosts/<hostDir>/local.nix` 覆盖。分发模板默认值均为中性占位, 接收者自行定制。
@@ -231,11 +232,12 @@ NIX_CONFIG='netrc-file = /dev/null' nix flake update noctalia   # 临时匿名, 
 | `ssh-id-ed25519` | SSH 用户私钥 (YAML 块标量多行; 激活钩子再生 `~/.ssh/id_ed25519`, 重装/换机一份 secrets 恢复全部身份; 权威源语义, 手动换密钥需更新此字段) | `modules/home/programs/ssh.nix` → `home.activation.ssh-identity` |
 | `ssh-id-ed25519-pub` | SSH 用户公钥 (同上, 再生 `~/.ssh/id_ed25519.pub`) | `modules/home/programs/ssh.nix` → `home.activation.ssh-identity` |
 | `main-user-password` | 用户密码(明文, sops 加密; 激活时 `mkpasswd -m yescrypt` 派生哈希注入 `/etc/shadow`); 另作为 mihomo API secret 复用 | `modules/nixos/users.nix` → `hashedPasswordFile` (派生脚本 `main-user-password-hash`); `modules/nixos/mihomo.nix` → `activationScripts.mihomo-config` |
-| `cc-switch-s3-access-key-id` | cc-switch S3 (Cloudflare R2) 凭据 | `modules/home/programs/cc-switch.nix` → `cc-switch-install.service` (用户级服务, owner=mainUser) |
-| `cc-switch-s3-secret-access-key` | cc-switch S3 (Cloudflare R2) 凭据 | `modules/home/programs/cc-switch.nix` → `cc-switch-install.service` (用户级服务, owner=mainUser) |
-| `cc-switch-s3-bucket` | cc-switch S3 桶名 (R2) | `modules/home/programs/cc-switch.nix` → `cc-switch-install.service` (用户级服务, owner=mainUser) |
-| `cc-switch-s3-endpoint` | cc-switch S3 端点 (R2) | `modules/home/programs/cc-switch.nix` → `cc-switch-install.service` (用户级服务, owner=mainUser) |
-| `mihomo-subscription-url` | mihomo 订阅 URL 列表 (YAML 块标量每行一条, 各生成一个 proxy-provider: provider1/...) | `modules/nixos/mihomo.nix` → `activationScripts.mihomo-config` |
+| `magpie-s3-access-key-id` | Magpie S3 (Cloudflare R2) 凭据 | `modules/home/programs/magpie.nix` → `magpie-install.service` |
+| `magpie-s3-secret-access-key` | Magpie S3 (Cloudflare R2) 凭据 | `modules/home/programs/magpie.nix` → `magpie-install.service` |
+| `magpie-s3-bucket` | Magpie S3 (Cloudflare R2) 桶名 | `modules/home/programs/magpie.nix` → `magpie-install.service` |
+| `magpie-s3-endpoint` | Magpie S3 (Cloudflare R2) endpoint | `modules/home/programs/magpie.nix` → `magpie-install.service` |
+| `magpie-sync-passphrase` | Magpie 同步加密口令 | `modules/home/programs/magpie.nix` → `magpie-install.service` |
+| `mihomo-subscription-url` | mihomo 订阅 URL 列表 (YAML 块标量每行一条, 生成多个 proxy-provider) | `modules/nixos/mihomo.nix` → `activationScripts.mihomo-config` |
 
 **sops-nix 模块:** `modules/nixos/secrets.nix` —— 声明 `sops.secrets.<name>`, 定义每个 secret 的权限和目标路径。
 
@@ -288,39 +290,53 @@ NIX_CONFIG='netrc-file = /dev/null' nix flake update noctalia   # 临时匿名, 
 
 `install.sh` 自动化安装流程:分区/格式化/子卷/swapfile 由 **disko 声明式**(`hosts/default/disks.nix`)完成,非手写脚本。
 
-## 脚本安装工具(cc-switch / claude / codex)
+## 脚本安装工具(magpie / claude / codex)
 
-这三个工具**不走 Nix 打包**(自带自更新机制),用官方 install.sh 装到 `~/.local/bin`,
+这三个工具**不走 Nix 打包**(自带自更新机制),由 Magpie 安装服务统一装到 `~/.local/bin`,
 由 `modules/home/programs/fish.nix` 的 `fish_add_path ~/.local/bin` 纳入 PATH。
 
 | 工具 | 安装命令 | 用途 |
 |------|---------|------|
-| cc-switch | `curl -fsSL https://github.com/SaladDay/cc-switch-cli/releases/latest/download/install.sh \| bash` | Claude Code 配置切换 + 用量查询 |
-| claude | `curl -fsSL https://claude.ai/install.sh \| bash` | Claude Code CLI(native installer) |
-| codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | OpenAI Codex CLI(布局同 claude: `~/.codex/packages/standalone` 版本目录 + current 软链) |
+| magpie | `curl -fsSL https://usemagpie.ai/install.sh \| sh -s -- --tui` | 统一模型网关/路由（TUI、Web UI、CLI） |
+| claude | 本机已有官方 CLI 时直接使用；缺失时由 Magpie 安装服务调用 `magpie claude-code install --yes` | Claude Code CLI（由 Magpie 官方入口安装） |
+| codex | Magpie 内置的 `https://chatgpt.com/codex/install.sh` | OpenAI Codex CLI（布局同 claude: `~/.codex/packages/standalone` 版本目录 + current 软链；公开 CLI 暂无独立 `codex install` 命令） |
 
-**固化方式**:用户级 systemd oneshot 服务 (`systemd.user.services`):
-`claude-install.service` / `cc-switch-install.service`(含 S3 云同步自动配置)/
-`codex-install.service`(设 CODEX_NON_INTERACTIVE=true 适配无 TTY, PATH 补
-gawk——官方脚本依赖 awk 而单元 PATH 没有)分别负责补装。linger 常驻的
+**固化方式**:用户级 systemd 定时补装 (`magpie-install.timer` 触发
+`magpie-install.service`，下载不阻塞 Home Manager 激活；服务安装 TUI 版并串联
+补装 Claude/Codex，后者沿用 Magpie 内部登录集成调用的官方安装脚本) /
+`claude-onboard.service`（创建或合并 `~/.claude.json`，补上初次引导完成标记）/
+`nvm-install.service` 分别负责补装与初始化。Magpie 网关由
+`magpie.service` (`ExecStart=%h/.local/bin/magpie serve`) 声明式托管；不使用
+`magpie daemon install`，避免它写入的实体 unit 与 Home Manager 管理的文件冲突。
+linger 常驻的
 user manager 开机即拉起, **无需登录**; NixOS 激活 (home-manager.nix 的
 home-manager-restart) 每次 switch 跨实例 restart 触发重跑,
-**缺失才补装** (已装秒退, 幂等)。新装机/重装后一条 `nixos-rebuild switch`
+**每个工具缺失才补装**（已装跳过，幂等）。新装机/重装后一条 `nixos-rebuild switch`
 即可复现。
 
-**持久化**:工具目录(`.local/bin`、`.local/share/claude`、`.codex`,含 codex 登录态)
+**持久化**:工具目录(`.local/bin`、`.local/share/claude`、`.config/magpie`、
+`.cache/magpie`、`.local/state/magpie`、`.local/share/magpie`、`.local/lib/node_modules/billion-context`、
+`.config/billion-context`、`.local/share/billion-context`、`.cache/billion-context`、`.codex`,含 codex 登录态)
 已在 `modules/home/persist.nix` 声明,本机重装(@root 重建)后保留,服务不再触发下载;
 换机/清 persist 后仍由服务自动补装。
 
 > 下载超时兜底:外层 curl 限 ~60s,但 install.sh 内部资产下载无超时——网络差曾致
-> 激活无限挂起、HM 单元 5m 超时、**整个 rebuild 失败**。服务内用 `timeout 120`
-> 包裹安装管道,单工具最坏 2 分钟内放弃(不拖垮激活)。
+> 激活无限挂起、HM 单元 5m 超时、**整个 rebuild 失败**。Codex 安装管道用
+> `timeout 120` 包裹,单工具最坏 2 分钟内放弃(不拖垮激活); magpie 二进制约
+> 100MB，使用更长的 300s 内层超时与 20m unit 超时。
 > 代理:服务先探测本机 mihomo mix-port (`127.0.0.1:7890`, 1s 内放弃),通则导出
-> `https_proxy/http_proxy` 再下载——直连不可达的环境(claude.ai/chatgpt.com 被墙)
-> 也能装成功;无代理环境零影响。
+> `https_proxy/http_proxy`（Magpie 同时传 `--proxy`）再下载——直连不可达的环境
+> (claude.ai/chatgpt.com/usemagpie.ai 被墙)也能装成功;无代理环境零影响。
 
 > 注意:这些是脚本装的非声明式工具(自带自更新),换机重装时由用户级服务自动补装;
-> 若需手动重装,用上表的 curl 命令即可。
+> 若需手动补装，先装 Magpie，再执行上表对应命令。
+
+**S3 Library 的跨平台 hooks**：Magpie Library 的 hooks 会随 S3 同步，
+其中可能带有 Windows `D:/.../billion-context` 路径；Magpie 没有 per-machine
+hook override。`magpie-hooks-project` / `magpie-hooks-watch` 只投影本机
+`~/.claude/settings.json` 与 `~/.codex/hooks.json`，过滤 Windows bili hook
+并去重，不修改共享的 `library.json`，因此不会影响其他设备。Codex 只保留
+RTK 的 PreToolUse hook；bili 在 Codex 侧通过 MCP 接入。
 
 ## 敏感信息
 
@@ -364,7 +380,7 @@ HM 拒绝覆盖 (这是保护手写单元不被误删的机制)。
 
 **为什么潜伏 5 天才引爆** (最反直觉的一环): HM 的链接检查是**增量**的 —— 只对
 「跨代际内容有变化」的路径执行。该单元内容直到 09-14 才变动:
-`bb33b54` 更新 flake inputs → nixpkgs rev 变更 → `install-cc-switch` 的
+`bb33b54` 更新 flake inputs → nixpkgs rev 变更 → `install-cc-switch`（当时版本）的
 `writeShellScript` 所引用依赖 (curl/tar/gzip/zstd/jq) 的 store 路径全变 → 新 hash →
 单元内容变化 → 12:12 首次构建尝试重链, 撞上实体文件。**触发条件是「内容变化」而非
 「文件存在」**, 所以它本质是定时炸弹: 埋下后静默, 直到某次 `nix flake update` 后的

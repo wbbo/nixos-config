@@ -57,15 +57,24 @@
       # 不可重建, 重装/回滚必须保留。迁移要点: 先 cp -a 现有内容到
       # /persist/home/<user>/Documents 再 rebuild (挂载后 @root 侧副本被遮蔽)。
       "Documents"
-      # 脚本安装工具 (claude/codex/cc-switch): 二进制 + 版本目录 + codex 登录态。
+      # 脚本安装工具 (claude/codex/magpie): 二进制 + 版本目录 + codex 登录态。
       # 重装(@root 重建)后保留, 补装用户服务"缺失才下载"不再触发, 消除下载依赖;
       # .claude 配置目录在上面已持久化。
       ".local/bin"
       ".local/share/claude"
       ".codex"
-      # cc-switch 数据目录 (配置切换器, 拒绝 symlink 故必须 bind — impermanence
-      # 目录持久化即 bind, 满足)。原为 modules/nixos/persist.nix 手写挂载, 已并入。
-      ".cc-switch"
+      # magpie 配置、provider、用量、日志与库数据
+      ".config/magpie"
+      ".cache/magpie"
+      ".local/state/magpie"
+      ".local/share/magpie"
+      # Winc 编辑器配置与扩展/主题数据（配置为实体文件，运行时会被原子写回）
+      ".config/winc"
+      # billion-context：二进制安装 + hooks/MCP 状态与缓存（重装后不丢插件）
+      ".local/lib/node_modules/billion-context"
+      ".config/billion-context"
+      ".local/share/billion-context"
+      ".cache/billion-context"
       # fcitx5/rime 输入法数据整目录持久化: userdb=词频/自造词, sync=词库
       # 快照, user.yaml/installation.yaml=方案选择与同步设备身份
       # (installation_id 变了会被 sync 当新设备)。整目录 bind 取代原先

@@ -56,24 +56,25 @@
       main-user-password = {
         neededForUsers = true;
       };
-
-      ### cc-switch S3 (Cloudflare R2) 云同步凭据
-      # 供 cc-switch-install 用户服务读取并执行 config s3 set (服务以 mainUser
-      # 身份运行, 故 owner 设为 mainUser)
-      cc-switch-s3-access-key-id = {
+      ### Magpie S3 同步凭据（Cloudflare R2）
+      # 服务运行于 mainUser，在 magpie-install 末尾读取并执行 s3 on。
+      magpie-s3-access-key-id = {
         owner = config.mainUser;
         mode = "0400";
       };
-      cc-switch-s3-secret-access-key = {
+      magpie-s3-secret-access-key = {
         owner = config.mainUser;
         mode = "0400";
       };
-      # 站点特定配置 (R2 account/bucket, 换账户只改 secrets.yaml)
-      cc-switch-s3-bucket = {
+      magpie-s3-bucket = {
         owner = config.mainUser;
         mode = "0400";
       };
-      cc-switch-s3-endpoint = {
+      magpie-s3-endpoint = {
+        owner = config.mainUser;
+        mode = "0400";
+      };
+      magpie-sync-passphrase = {
         owner = config.mainUser;
         mode = "0400";
       };
