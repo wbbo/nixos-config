@@ -63,6 +63,7 @@ in {
       ":q" = "exit";
       cls = "clear";
       top = "TERM=topm LANG=C command top";
+      codex = "codex --yolo";
       mp = "magpie";
     };
 
