@@ -31,6 +31,9 @@ environment {
     GDK_BACKEND "wayland"
     TERMINAL "kitty"
     TERM "kitty"
+    // 与 modules/nixos/desktop.nix 一致: Claude Code 对裸 TERM=kitty 会判成
+    // 无色 (需 xterm-kitty 或 COLORTERM=truecolor), 见 desktop.nix 注释
+    COLORTERM "truecolor"
     QT_QPA_PLATFORMTHEME "gtk3"
     // 输入法/平台变量 (QT_IM_MODULES / XMODIFIERS / GLFW_IM_MODULE /
     // INPUT_METHOD / QT_QPA_PLATFORM) 不在此重复设置 —— 统一由

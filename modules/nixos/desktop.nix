@@ -84,6 +84,12 @@
     GDK_BACKEND = "wayland";
     TERMINAL = "kitty";
     TERM = "kitty";
+    # Claude Code TUI 的颜色深度探测 (supports-color getColorDepth) 只认
+    # TERM=xterm-kitty (TERM_ENVS 表) 或 COLORTERM=truecolor/24bit 或 TMUX,
+    # 裸 "kitty" 且无 COLORTERM 会判成无色 → 正文/粗体/标题全部降级为默认前景
+    # (Codex CLI 自带 ratatui 主题, 不查该值, 所以同样 env 下仍有颜色)。
+    # Winc/kitty 均支持 24bit, 显式给上即可。
+    COLORTERM = "truecolor";
     # SDL 视频后端: wayland 优先, 失败回退 X11 (经 xwayland-satellite)。
     # 原为纯 "wayland" —— 该写法禁止回退, SDL 应用 (Steam 等) 一旦 Wayland
     # 初始化不顺就直接失败而非降级。Steam 日志里有明确警告:
