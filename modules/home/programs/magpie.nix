@@ -208,15 +208,19 @@ def normalize_codex_config() -> None:
     if isinstance(hooks, dict):
         state = hooks.get("state")
         if isinstance(state, dict):
+            user_hooks_prefix = f"{HOME / '.codex' / 'hooks.json'}:"
             for key in list(state):
                 if (
                     "billion-context" in key
                     or (
-                        ":session_start:" in key
-                        and "hooks.json" in key
+                        key.startswith(user_hooks_prefix)
+                        and ":session_start:" in key
                         and "SessionStart" not in hook_events
                     )
                 ):
+                    # 仅清掉旧的「用户级 hooks.json」孤儿条目；插件级信任键
+                    # （如 context-mode@context-mode:.codex-plugin/hooks.json:…）
+                    # 必须保留，否则 context-mode 的 SessionStart hook 变成 untrusted。
                     del state[key]
                     changed = True
             if not state:
@@ -334,12 +338,108 @@ PY
     mv "$CFG.tmp.$$" "$CFG"
   '';
 
+  # billion-context（bili）的外部摘要目标跟随 Magpie 当前主路由组：
+  # 旧配置写死 group/auto，Magpie 收敛为 group/deepseek-flash / group/z.ai 后
+  # 摘要请求返回 404；而 S3 同步（library.bili）还会把旧配置带回来。本脚本
+  # 幂等校正 targets / contextWindow / budget，并通知运行中的 bili 热重载。
+  # 的 model → providers.json 的 groupOrder/可见组首项。
+  biliSync = pkgs.writeShellScript "magpie-bili-sync" ''
+    set -euo pipefail
+    CFG="$HOME/.config/billion-context/billion-context.json"
+    PROVIDERS="$HOME/.config/magpie/providers.json"
+    [ -f "$CFG" ] || exit 0
+    [ -r "$PROVIDERS" ] || exit 0
+    JQ=${pkgs.jq}/bin/jq
+    CURL=${pkgs.curl}/bin/curl
+
+    mkdir -p "$HOME/.cache/magpie"
+    exec 9>"$HOME/.cache/magpie/bili-models.lock"
+    ${pkgs.util-linux}/bin/flock 9
+
+    group_visible() {
+      "$JQ" -e --arg id "$1" 'any(.groups[]; .hidden != true and .id == $id)' \
+        "$PROVIDERS" >/dev/null 2>&1
+    }
+
+    model=""
+      cand="$(printf '%s' "$cand" | sed 's/\[1m\]$//')"
+      case "$cand" in
+        group/*) group_visible "''${cand#group/}" && model="$cand" ;;
+      esac
+    fi
+    # 2) Codex 当前模型
+    if [ -z "$model" ] && [ -r "$HOME/.codex/config.toml" ]; then
+      cand="$(sed -n 's/^[[:space:]]*model[[:space:]]*=[[:space:]]*"\(group\/[^"]*\)".*/\1/p' "$HOME/.codex/config.toml" | head -n 1 || true)"
+      case "$cand" in
+        group/*) group_visible "''${cand#group/}" && model="$cand" ;;
+      esac
+    fi
+    # 3) providers.json：groupOrder 中首个可见组，否则首个可见组
+    if [ -z "$model" ]; then
+      gid="$("$JQ" -r '
+        ([.groups[] | select(.hidden != true) | .id]) as $vis
+        | (([.groupOrder[] | . as $id | select(($vis | index($id)) != null)]) + $vis)[0] // empty
+      ' "$PROVIDERS" 2>/dev/null || true)"
+      [ -n "$gid" ] && model="group/$gid"
+    fi
+    [ -n "$model" ] || exit 0
+
+    # 上下文窗口从 Magpie /v1/models 读取；不可达时保留旧值，最后回退 1M。
+    cw=""
+    models_json="$("$CURL" -fsS --max-time 2 http://127.0.0.1:3425/v1/models 2>/dev/null || true)"
+    if [ -n "$models_json" ]; then
+      cw="$(printf '%s' "$models_json" | "$JQ" -r --arg id "$model" '
+        [.data[]? | select(.id == $id) | (.context_window // .context_length // .max_input_tokens // empty)][0] // empty
+      ' 2>/dev/null || true)"
+    fi
+    case "$cw" in ""|*[!0-9]*) cw="" ;; esac
+    if [ -z "$cw" ]; then
+      cw="$("$JQ" -r --arg id "$model" '.providers.magpie.models[$id].contextWindow // empty' "$CFG" 2>/dev/null || true)"
+    fi
+    case "$cw" in ""|*[!0-9]*) cw=1048576 ;; esac
+
+    target="magpie/$model"
+    tmp="$CFG.tmp.$$"
+    "$JQ" --arg target "$target" --arg model "$model" --argjson cw "$cw" '
+      .providers = (.providers // {})
+      | .providers.magpie = ((.providers.magpie // {}) + {
+          api: (.providers.magpie.api // "openai"),
+          baseUrl: (.providers.magpie.baseUrl // "http://127.0.0.1:3425/v1"),
+          credentialRef: (.providers.magpie.credentialRef // "magpie"),
+          models: { ($model): { contextWindow: $cw } }
+        })
+      | .compress = (.compress // {})
+      | .compress.externalSummary = ((.compress.externalSummary // {}) + {
+          enabled: true,
+          targets: [$target],
+          budget: ((.compress.externalSummary.budget // {}) + {
+            totalTimeoutMs: 180000,
+            targetTimeoutMs: 120000,
+            maxSummaryBytes: 65536
+          })
+        })
+    ' "$CFG" > "$tmp"
+    "$JQ" -e . "$tmp" >/dev/null 2>&1
+    if cmp -s "$tmp" "$CFG"; then
+      rm -f "$tmp"
+      exit 0
+    fi
+    chmod --reference="$CFG" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+    mv "$tmp" "$CFG"
+    # 运行中的 bili 热重载配置；未启动时忽略（下次启动即读取新配置）。
+    "$CURL" -fsS --max-time 3 -X POST http://127.0.0.1:18787/__bili/config/reload >/dev/null 2>&1 || true
+  '';
+
   hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
     set -o pipefail
     ${hookProjector}
+    ${biliSync}
+    mkdir -p "$HOME/.config/billion-context"
     ${pkgs.inotify-tools}/bin/inotifywait -m \
       -e close_write,move,create --format '%w%f' \
       while IFS= read -r file; do
+        case "$file" in
+        esac
         case "$file" in
         esac
         case "$file" in
@@ -371,9 +471,11 @@ in
           type: "command",
           refreshInterval: 5
         }
-      | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL, .DISABLE_AUTO_COMPACT) else . end
+      | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL) else . end
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
+          # billion-context 受管块只在字段缺失时写入 DISABLE_AUTO_COMPACT=1；
+          DISABLE_AUTO_COMPACT: "0",
         })
     ' "$CFG" > "$CFG.tmp.$$"; then
       rm -f "$CFG.tmp.$$"
@@ -387,6 +489,11 @@ in
   # 每次 switch 后也收敛一次；Magpie 尚未安装时脚本自行跳过。
   '';
 
+  # bili 外部摘要目标与 Magpie 主路由组保持一致（S3 回写旧配置后也会被
+  # magpie-hooks-watch 纠正；这里在每次 switch 时先收敛一次）。
+  home.activation.bili-sync = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    ${biliSync} || true
+  '';
   # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
   # model_catalog_json、openai_base_url、model_providers、mcp_servers 和
   # hooks.state 等 Magpie/Codex 动态字段保持原样。
@@ -687,6 +794,51 @@ PY
           fi
         fi
 
+        # context-mode：npm CLI 装到 ~/.local/node_modules（挂在 persist 上，
+        # 不能原地 rename 替换挂载点 —— npm 会报 EBUSY），故装到临时 prefix
+        # 还需 `context-mode setup --yes --agents codex` 写 [hooks.state] 信任表
+        # （否则 SessionStart hook 为 untrusted 不执行）。全部幂等。
+        CTX_CLI="$HOME/.local/node_modules/context-mode/cli.mjs"
+        if [ ! -f "$CTX_CLI" ]; then
+          for i in 1 2 3; do
+            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+              break
+            fi
+            [ "$i" = 3 ] || sleep 2
+          done
+          echo "==> 安装 context-mode（npm，经代理）"
+          CTX_TMP="$(mktemp -d)"
+          if (cd /tmp && ${pkgs.coreutils}/bin/timeout 300 ${pkgs.nodejs}/bin/npm install --prefix "$CTX_TMP" context-mode@latest) \
+            && [ -f "$CTX_TMP/node_modules/context-mode/cli.mjs" ]; then
+            mkdir -p "$HOME/.local/node_modules/context-mode"
+            cp -a "$CTX_TMP/node_modules/context-mode/." "$HOME/.local/node_modules/context-mode/"
+          else
+            echo "警告: context-mode 安装失败，稍后自动重试（journalctl --user -u magpie-install）"
+            FAIL=1
+          fi
+          rm -rf "$CTX_TMP"
+        fi
+        if [ -f "$CTX_CLI" ]; then
+          chmod +x "$CTX_CLI"
+          ln -sfn "$CTX_CLI" "$HOME/.local/bin/context-mode"
+            else
+            fi
+          fi
+          # Codex 插件（官方 plugin 命令；已装则升级 marketplace + 重新信任 hooks）
+          if [ -x "$HOME/.local/bin/codex" ]; then
+            if ! "$HOME/.local/bin/codex" plugin list 2>/dev/null | grep -q 'context-mode@context-mode.*installed'; then
+              ${pkgs.coreutils}/bin/timeout 120 "$HOME/.local/bin/codex" plugin marketplace add mksglu/context-mode >/dev/null 2>&1 || true
+              ${pkgs.coreutils}/bin/timeout 120 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
+            else
+              ${pkgs.coreutils}/bin/timeout 120 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
+            fi
+            if ! "$HOME/.local/bin/context-mode" doctor --agents codex >/dev/null 2>&1; then
+              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
+            fi
+          fi
+        fi
+
 
         # 本机 hooks 投影：在 S3/Library 回写后再次清理 Windows bili hook。
         PATH="$HOME/.local/bin:/run/current-system/sw/bin:$PATH"
@@ -739,6 +891,7 @@ PY
             ${pkgs.curl}/bin/curl -fsS --max-time 1 http://127.0.0.1:3425/api/hello >/dev/null 2>&1 && break
             sleep 1
           done
+          ${biliSync} || echo "警告: bili 配置同步失败（稍后由 watcher 重试）"
         fi
         if [ "$FAIL" = 1 ]; then
           sleep 30
