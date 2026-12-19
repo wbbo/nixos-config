@@ -114,6 +114,46 @@ def prune_windows_hooks(doc: dict) -> bool:
     return json.dumps(hooks, sort_keys=True, ensure_ascii=False) != before
 
 
+def ensure_claude_title_hook(doc: dict) -> bool:
+    hooks = doc.get("hooks")
+    if hooks is None:
+        hooks = {}
+        doc["hooks"] = hooks
+    if not isinstance(hooks, dict):
+        return False
+    before = json.dumps(hooks, sort_keys=True, ensure_ascii=False)
+    command = (
+        f"{sys.executable} "
+        f"{HOME / '.claude' / 'hooks' / 'claude-title-hook.py'}"
+    )
+    for event in ("SessionStart", "UserPromptSubmit"):
+        entries = hooks.get(event)
+        if entries is None:
+            entries = []
+            hooks[event] = entries
+        if not isinstance(entries, list):
+            continue
+        replacement = {"hooks": [{"type": "command", "command": command}]}
+        kept = []
+        replaced = False
+        for entry in entries:
+            is_title_hook = isinstance(entry, dict) and any(
+                "claude-title-hook.py" in cmd
+                for cmd in hook_commands(entry)
+            )
+            if not is_title_hook:
+                kept.append(entry)
+                continue
+            # 旧代际可能留下解释器路径已失效的条目：原位替换首条并去掉多余项。
+            if not replaced:
+                kept.append(replacement)
+                replaced = True
+        if not replaced:
+            kept.append(replacement)
+        hooks[event] = kept
+    return json.dumps(hooks, sort_keys=True, ensure_ascii=False) != before
+
+
 def normalize_claude() -> None:
     path = HOME / ".claude" / "settings.json"
     if not path.exists():
@@ -127,7 +167,9 @@ def normalize_claude() -> None:
         return
     if not isinstance(doc, dict):
         return
-    if not prune_windows_hooks(doc):
+    changed = prune_windows_hooks(doc)
+    changed = ensure_claude_title_hook(doc) or changed
+    if not changed:
         return
     encoded = (b"\xef\xbb\xbf" if bom else b"") + (
         json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
@@ -496,6 +538,12 @@ in
   # 开独立 pane（niri 会话没有 tmux，供 claude-anyteam/原生 teammate 使用）。
   home.packages = [ pkgs.bubblewrap pkgs.tmux ];
 
+  # Claude Code 终端标签标题兜底 hook：Winc 标签优先显示 OSC 0/2 标题，而
+  # Claude 在 /goal 会话、AI 标题生成失败或恢复仅有 derived 名的旧会话时只发
+  # `Claude Code`。hook 通过 SessionStart / UserPromptSubmit 的 sessionTitle
+  # 将标题设为会话名（已有 AI/自定义标题不干预）。
+  home.file.".claude/hooks/claude-title-hook.py".source = ./claude-title-hook.py;
+
   # 只合并 Magpie 不管理的 Claude Code 稳定设置；不覆盖 model/env 路由字段或
   # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
   home.activation.claude-settings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -547,6 +595,12 @@ in
   # 每次 switch 后也收敛一次；Magpie 尚未安装时脚本自行跳过。
   home.activation.claude-models = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     ${claudeModels} || true
+  '';
+
+  # 确保 Claude 标题兜底 hook 已注入 settings.json；S3 同步或另一台设备
+  # 回写后由 magpie-hooks-watch / magpie-install 再次收敛。
+  home.activation.claude-title-hook = lib.hm.dag.entryAfter [ "claude-settings" ] ''
+    ${hookProjector} || true
   '';
 
   # bili 外部摘要目标与 Magpie 主路由组保持一致（S3 回写旧配置后也会被

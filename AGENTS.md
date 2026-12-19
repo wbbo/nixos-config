@@ -350,6 +350,18 @@ stdin JSON，`magpie statusline` 的实际路由模型并入模型段（`→ tea
 （`~/.claude/skills/agent-statusbar` 软链到 library 源目录），S3 同步有权覆盖本地
 Library（`magpie s3 preview` 可预览）——改 skill 后如需留住改动，注意同步方向并核对。
 
+**Claude Code 终端标签标题（Winc）**：Winc 标签名优先级为
+`手动名（state.json names）> 远端标签 > OSC 0/2 标题 > 进程名 > 终端`，
+因此手动重命名过的标签不会再跟随程序标题。Claude 正常会话会生成 AI 标题并写入
+OSC，但 `/goal` 会话、AI 标题生成失败或恢复仅带 derived 名（如 `aisam-66`）的旧会话
+只会发 `Claude Code`。`modules/home/programs/claude-title-hook.py`（经
+`home.file.".claude/hooks/claude-title-hook.py"` 安装）作为兜底：在 `SessionStart`
+（resume/fork 且无标题）、`UserPromptSubmit`（`/goal` 或已有 assistant 但无标题）
+时输出 `hookSpecificOutput.sessionTitle` = 会话元数据里的 `name`（缺失回退 `cwd` 名），
+自动写入 `custom-title` 并由 Claude 发到 OSC 标题；普通新会话首轮、已有 AI/自定义
+标题、`/rename` 均不干预。hook 由 `hookProjector` 幂等注入 `~/.claude/settings.json`
+（由 `magpie-hooks-watch` / `magpie-install` / `claude-title-hook` 激活项收敛）。
+
 **Claude Code 路由组与 `/model` 菜单（两分组）**：本机 Magpie 只保留两个公共路由组：
 `group/deepseek-flash`（`inone-qoder-deepseek/qoder-team/dfmodel` →
 `inone-deepseek-deepseek/deepseek-flash` → `deepseek/deepseek-flash`，`routing=free-cheap`）

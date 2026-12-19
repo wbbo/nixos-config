@@ -60,7 +60,8 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 | 文件 | 内容 |
 |---|---|
-| `modules/home/programs/magpie.nix` | `anyteamShim`；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、14 条权限白名单、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_ANYTEAM_*_BINARY`；`magpie-install` 的 uv 安装段 |
+| `modules/home/programs/magpie.nix` | `anyteamShim`；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_ANYTEAM_*_BINARY`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段 |
+| `modules/home/programs/claude-title-hook.py` | Claude 终端标签兜底：`/goal`、AI 标题失败、恢复无标题旧会话时把标题设为会话名（已有 AI/自定义标题不干预） |
 | `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链） |
 | `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成（不写 `model`/`ANTHROPIC_BASE_URL`，那两个归 Magpie 自管） |
 | `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536` 与内置 `[tui].status_line`，并清理自定义状态行 provider 字段 |
@@ -69,17 +70,13 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 > `nix flake update` 后 hash 会变** → 需再跑一次 `./build.sh`（激活钩子自动重写
 > settings.json）。这也是选择「钩子写路径」而非写死 `~/.local/bin` 软链的代价。
 
-## 四、权限白名单
+## 四、权限处理
 
-`claude-settings` 钩子追加并去重（只增不删）：
-
-- `Write(~/.claude/teams/**/config.json)`、`Edit(~/.claude/teams/**/config.json)`、
-  `Write(~/.claude/teams/**/agents/**.json)`、`Write(~/.claude/tasks/**)`、
-  `Bash(mkdir -p ~/.claude/teams/**)`
-- `Bash(claude-anyteam team-agent|team-patch|team-roster|team-kill|team-prune-dead|team-config|status|diagnose|visibility-tail *)`
-
-lead 侧 `team-agent` / `team-patch` / 观察类命令因此不再弹确认。`team-kill` 在 0.8.4
-不存在但无害（留给以后升级）。
+本机以 `claude --dangerously-skip-permissions` 启动（fish 别名），无需免确认白名单。
+`claude-settings` 钩子会**删除** `~/.claude/settings.json` 里的 `permissions.allow`
+（整个 `permissions` 对象为空时一并移除），避免历史白名单残留与 skip-permissions
+并存；此前维护的 `Write(~/.claude/teams/**)` / `Bash(claude-anyteam ...)` 等条目
+已全部退役，不再在仓库中出现。
 
 ## 五、版本边界与升级
 
