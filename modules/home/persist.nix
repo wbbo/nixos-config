@@ -84,6 +84,10 @@
       ".config/billion-context"
       ".local/share/billion-context"
       ".cache/billion-context"
+      # context-mode（npm CLI + 插件运行时数据）：~/.local/node_modules 下的包
+      # 本体与 ~/.context-mode（索引/统计）；补装由 magpie-install 负责。
+      ".local/node_modules/context-mode"
+      ".context-mode"
       # fcitx5/rime 输入法数据整目录持久化: userdb=词频/自造词, sync=词库
       # 快照, user.yaml/installation.yaml=方案选择与同步设备身份
       # (installation_id 变了会被 sync 当新设备)。整目录 bind 取代原先
