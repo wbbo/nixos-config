@@ -17,9 +17,10 @@
     after = [ "network-online.target" "mihomo.service" ];
     wants = [ "network-online.target" "mihomo.service" ];
     path = [ pkgs.flatpak ];
+    # 不要 RemainAfterExit: timer 触发时若服务已 active 则 start 是空操作, 首次
+    # 失败 (mihomo TUN 未就绪 → SSL connect error) 后永远不会重试。
     serviceConfig = {
       Type = "oneshot";
-      RemainAfterExit = true;
     };
     script = ''
       flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -56,9 +57,9 @@
     after = [ "network-online.target" "mihomo.service" "flatpak-flathub.service" ];
     wants = [ "network-online.target" "mihomo.service" ];
     path = [ pkgs.flatpak ];
+    # 不要 RemainAfterExit: timer 每 15 分钟要能真正重跑 (见 flatpak-flathub)。
     serviceConfig = {
       Type = "oneshot";
-      RemainAfterExit = true;
       TimeoutStartSec = "1800";
     };
     # 注意用 if ! 而非 `cmd && continue`: 后者在条件为假时整个列表返回非零,

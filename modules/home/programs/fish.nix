@@ -27,7 +27,8 @@ let
   '';
 in {
   # fzf 集成依赖 (NyxNiri 移植: 历史/文件/Git 搜索 + nix 包搜索)
-  home.packages = [ pkgs.fzf pkgs.fd pkgs.bat ];
+  # bat/fd 由 modules/home/default.nix 统一提供 (HM buildEnv 去重, 此处不重复声明)
+  home.packages = [ pkgs.fzf ];
 
   # 链接自定义 terminfo 到 ~/.terminfo, top alias 用 TERM=topm 生效
   home.file.".terminfo/t/topm".source = "${topm}/t/topm";

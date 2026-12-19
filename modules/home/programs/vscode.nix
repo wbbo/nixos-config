@@ -63,11 +63,11 @@ let
 
   winc = pkgs.stdenv.mkDerivation rec {
     pname = "winc";
-    version = "0.3.601";
+    version = "0.3.798";
 
     src = pkgs.fetchurl {
       url = "https://github.com/DEEIX-AI/Winc/releases/download/v${version}/Winc-${version}-linux-x64.AppImage";
-      hash = "sha256-hJTBQgGfAkq3OkqkYCHp2MG5sPwMATDyoe6+mQy7L0o=";
+      hash = "sha256-jL9Gv5ZmH/vFiW/mGqX1Ii17WcmUTZALWCQen00tuhs=";
     };
 
     nativeBuildInputs = [ pkgs.autoPatchelfHook pkgs.makeWrapper ];
