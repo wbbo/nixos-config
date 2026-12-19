@@ -104,6 +104,43 @@ def prune_windows_hooks(doc: dict) -> bool:
     return json.dumps(hooks, sort_keys=True, ensure_ascii=False) != before
 
 
+    hooks = doc.get("hooks")
+    if hooks is None:
+        hooks = {}
+        doc["hooks"] = hooks
+    if not isinstance(hooks, dict):
+        return False
+    before = json.dumps(hooks, sort_keys=True, ensure_ascii=False)
+    command = (
+        f"{sys.executable} "
+    )
+    for event in ("SessionStart", "UserPromptSubmit"):
+        entries = hooks.get(event)
+        if entries is None:
+            entries = []
+            hooks[event] = entries
+        if not isinstance(entries, list):
+            continue
+        replacement = {"hooks": [{"type": "command", "command": command}]}
+        kept = []
+        replaced = False
+        for entry in entries:
+            is_title_hook = isinstance(entry, dict) and any(
+                for cmd in hook_commands(entry)
+            )
+            if not is_title_hook:
+                kept.append(entry)
+                continue
+            # 旧代际可能留下解释器路径已失效的条目：原位替换首条并去掉多余项。
+            if not replaced:
+                kept.append(replacement)
+                replaced = True
+        if not replaced:
+            kept.append(replacement)
+        hooks[event] = kept
+    return json.dumps(hooks, sort_keys=True, ensure_ascii=False) != before
+
+
     if not path.exists():
         return
     raw = path.read_bytes()
@@ -114,7 +151,8 @@ def prune_windows_hooks(doc: dict) -> bool:
         return
     if not isinstance(doc, dict):
         return
-    if not prune_windows_hooks(doc):
+    changed = prune_windows_hooks(doc)
+    if not changed:
         return
     encoded = (b"\xef\xbb\xbf" if bom else b"") + (
         json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
@@ -453,6 +491,8 @@ in
   # 当前仅 0.41，故由 Magpie 的官方安装器安装到 ~/.local/bin。
   home.packages = [ pkgs.bubblewrap pkgs.tmux ];
 
+  # 将标题设为会话名（已有 AI/自定义标题不干预）。
+
   # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
     set -e
     mkdir -p "$(dirname "$CFG")"
@@ -487,6 +527,10 @@ in
   '';
 
   # 每次 switch 后也收敛一次；Magpie 尚未安装时脚本自行跳过。
+  '';
+
+  # 回写后由 magpie-hooks-watch / magpie-install 再次收敛。
+    ${hookProjector} || true
   '';
 
   # bili 外部摘要目标与 Magpie 主路由组保持一致（S3 回写旧配置后也会被

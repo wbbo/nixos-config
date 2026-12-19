@@ -340,6 +340,11 @@ stdin JSON，`magpie statusline` 的实际路由模型并入模型段（`→ tea
 状态行属于 Magpie Library 内容
 Library（`magpie s3 preview` 可预览）——改 skill 后如需留住改动，注意同步方向并核对。
 
+`手动名（state.json names）> 远端标签 > OSC 0/2 标题 > 进程名 > 终端`，
+OSC，但 `/goal` 会话、AI 标题生成失败或恢复仅带 derived 名（如 `aisam-66`）的旧会话
+（resume/fork 且无标题）、`UserPromptSubmit`（`/goal` 或已有 assistant 但无标题）
+时输出 `hookSpecificOutput.sessionTitle` = 会话元数据里的 `name`（缺失回退 `cwd` 名），
+
 `group/deepseek-flash`（`inone-qoder-deepseek/qoder-team/dfmodel` →
 `inone-deepseek-deepseek/deepseek-flash` → `deepseek/deepseek-flash`，`routing=free-cheap`）
 与 `group/z.ai`（`zai/glm-5.3-flash`、`zai/glm-5.4`）。`/model` 菜单只有三行：内置 Default

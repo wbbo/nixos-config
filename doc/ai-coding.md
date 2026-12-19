@@ -47,12 +47,10 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 > `nix flake update` 后 hash 会变** → 需再跑一次 `./build.sh`（激活钩子自动重写
 > settings.json）。这也是选择「钩子写路径」而非写死 `~/.local/bin` 软链的代价。
 
-## 四、权限白名单
+## 四、权限处理
 
-
-
-lead 侧 `team-agent` / `team-patch` / 观察类命令因此不再弹确认。`team-kill` 在 0.8.4
-不存在但无害（留给以后升级）。
+（整个 `permissions` 对象为空时一并移除），避免历史白名单残留与 skip-permissions
+已全部退役，不再在仓库中出现。
 
 ## 五、版本边界与升级
 
