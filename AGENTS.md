@@ -324,6 +324,10 @@ home-manager-restart) 每次 switch 跨实例 restart 触发重跑,
 > 激活无限挂起、HM 单元 5m 超时、**整个 rebuild 失败**。Codex 安装管道用
 > `timeout 120` 包裹,单工具最坏 2 分钟内放弃(不拖垮激活); magpie 二进制约
 > 100MB，使用更长的 300s 内层超时与 20m unit 超时。
+> **切换保护**: `magpie-install.service` 带 `X-SwitchMethod=keep-old`，Home Manager
+> 的 sd-switch 切代际时不重启正在运行的 oneshot，避免长任务把 post-reload 拖过 120s
+> 超时（曾导致 `build.sh` 退出码 4）。`context-mode` 插件升级另设 24h 节流标记
+> （`~/.local/state/magpie/context-mode-update.stamp`），单次命令超时 30/60s。
 > 代理:服务先探测本机 mihomo mix-port (`127.0.0.1:7890`, 1s 内放弃),通则导出
 > `https_proxy/http_proxy`（Magpie 同时传 `--proxy`）再下载——直连不可达的环境
 > (claude.ai/chatgpt.com/usemagpie.ai 被墙)也能装成功;无代理环境零影响。
@@ -337,6 +341,27 @@ hook override。`magpie-hooks-project` / `magpie-hooks-watch` 只投影本机
 `~/.claude/settings.json` 与 `~/.codex/hooks.json`，过滤 Windows bili hook
 并去重，不修改共享的 `library.json`，因此不会影响其他设备。Codex 只保留
 RTK 的 PreToolUse hook；bili 在 Codex 侧通过 MCP 接入。
+
+**Magpie 双向同步边界（2026-12-19）**：S3 同步保持双向（`sync.json` 有 `agents: true`，
+无 `followServer`，网关每 3 分钟自动同步）。本机后台脚本只读写**本机**文件：
+- `claudeModels` 仅对 `~/.claude/settings.json` 做 jq 原子投影（见下文），不再调用
+  `magpie provider on` / `group rm` / `claude` / `visible claude all`，不删共享路由组、
+  不改 `providers.json` / `settings.json` / `library.json`；两分组与 `/model` 菜单为一次性
+  手动收敛，共享配置由 S3 同步。
+- `biliSync` 已删除：`~/.config/billion-context/billion-context.json` 属于 Magpie Library，
+  随 S3 双向同步，本机不再自动改写。`hookWatch` 也只监听 `~/.claude` / `~/.codex` 下的
+  本机 agent 配置（不再监听 `~/.config/magpie`、`~/.config/billion-context`）。
+- MCP 跨平台差异用 `magpie library mcp here <name> <command...>` 固定在本机
+  `command/args`（同 `shared` 分开存储，S3 对比后者，不会覆盖其他设备）；**不要**用
+  `magpie library mcp set <name> env=...` 改共享 env（会随 S3 推到其他设备）。
+  `magpie-install` 仅在 `command/args` 缺失或不匹配时幂等设置 `bili`（nixpkgs node +
+  `claude-mcp-entry.js`）与 `atlassian`（`~/.local/bin/mcp-atlassian-local`，由
+  `home.file` 软链到 `atlassianMcp`；链接尚未建立时先回退到构建产物路径）的 `here` 值。
+  `library rtk on codex` 仅在 Codex 缺少 RTK hook 时调用，避免把共享 Library 的
+  Windows bili hook 反复写回本机；`magpie-install` 在 S3 配置与 `claudeModels` 之后
+  再跑一次 `hookProjector` 收尾。`claude_download_off` 写入的 `settings.json`
+  `claudeCodeNoDownload` 属于本机字段（实测切换后 `magpie s3 preview` 仍为
+  `settings: the same on both`），不会把本机“禁止自动下载”推给其他设备。
 
 **状态行（agent-statusbar skill）**：Claude 状态行脚本 `statusline-both.js` 的本地段
 （目录 / git 分支 / 模型+等级 / 上下文进度条+窗口 / cache 命中率 / 花费+耗时）来自
@@ -373,14 +398,16 @@ OSC，但 `/goal` 会话、AI 标题生成失败或恢复仅带 derived 名（�
 （`ANTHROPIC_DEFAULT_FABLE_MODEL` 显式删除），`ANTHROPIC_SMALL_FAST_MODEL` 同主模型。
 不再为档位建单模型专用组，也不要把 Qoder 路由组写进 `modelPicker.options`（会产生重复行
 + Custom model 追加行）。收敛由 `modules/home/programs/magpie.nix` 的 `claudeModels`
-（`magpie-claude-models` 脚本）幂等执行：先检查 `providers.json` 无残留专用组
-（`deepseek-flash-qoder` / `-official` / `-inone`、`glm-5.3-flash`、`glm-5.4`），有则
-`magpie provider on` + `magpie group rm` 清理；网关被断开时 `magpie claude group/deepseek-flash`
-重连；`magpie visible claude all` 保持全量可见（不写 `visible.claude` 键）；最后用 jq 原子投影
-`~/.claude/settings.json`（当前主模型若属于两个公共组则保留，否则删 `model` 让 Default 生效）。
-Home Manager 激活、`magpie-install` 末尾、`magpie-hooks-watch` 监听
-`~/.claude/settings.json` 与 `~/.config/magpie/{settings,providers}.json` 变化时都会校正，
-避免被 S3 同步或另一台电脑覆盖。
+（`magpie-claude-models` 脚本）**只对本机 `~/.claude/settings.json`** 幂等执行 jq 原子投影
+（各 `ANTHROPIC_DEFAULT_*_MODEL`、`ANTHROPIC_SMALL_FAST_MODEL`、`ANTHROPIC_AUTH_TOKEN=magpie`、
+压缩 80 / 输出 128000、`CLAUDE_CODE_MODEL_CAPABILITIES`、`modelPicker`、能力声明；
+当前主模型若属于两个公共组则保留，否则删 `model` 让 Default 生效；`ANTHROPIC_BASE_URL`
+非空时保留原值——例如 bili 代理链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425`——
+为空时才补 `http://127.0.0.1:3425`）。它不再调用 Magpie CLI 改共享配置；Home Manager 激活、
+`magpie-install` 末尾、`magpie-hooks-watch` 监听 `~/.claude/settings.json` 时校正。
+`CLAUDE_CODE_MODEL_CAPABILITIES` 收敛为当前两组
+（`group/deepseek-flash=effort,xhigh_effort,max_effort;group/z.ai=effort,xhigh_effort,max_effort`），
+避免旧分组名残留导致 effort 能力误判。
 
 **AI Coding / Agent Teams（claude-anyteam）**：lead 是 Claude Code（Magpie 分组模型），
 `codex-*` / `gemini-*` / `kimi-*` 前缀的 teammate 经 `CLAUDE_CODE_TEAMMATE_COMMAND`
@@ -390,7 +417,10 @@ Library 的 `claude-anyteam` skill）：
 - `claude-settings` 钩子写 `teammateMode="tmux"`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、
   `CLAUDE_CODE_TEAMMATE_COMMAND=$anyteamShim`、`CLAUDE_ANYTEAM_{,GEMINI_,KIMI_}BINARY`；
   启动方式为 `claude --dangerously-skip-permissions`（fish 别名），因此钩子删除
-  `permissions.allow`、不再维护免确认白名单。shim 仅在路由前缀时把 uv
+  `permissions.allow`、不再维护免确认白名单；同时写入 `$schema` 与 `permissions.deny`
+  安全网（`.env*`/`secrets/**`/`~/.ssh/id_ed25519` 等私钥/`~/.config/gh/hosts.yml`/`/run/secrets*`
+  及 `rm -rf /`、`git push --force*`、`git reset --hard*`；2.1.353 实测 deny 在
+  bypassPermissions 下仍生效）。shim 仅在路由前缀时把 uv
   tool venv bin 前置进 PATH（spawn shim 的 wrapper MCP 探针需要 venv 里的 `python`）。
   `CLAUDE_CODE_TEAMMATE_COMMAND` 指向 store 路径，`nix flake update` 后 hash 变，
   需再 `./build.sh` 由钩子重写。
@@ -399,7 +429,14 @@ Library 的 `claude-anyteam` skill）：
 - claude-anyteam 由 `magpie-install` 用 `uv tool install --prerelease=allow --python
   <nixpkgs python3.13> claude-anyteam` 补装（PyPI **0.8.4**，不是 GitHub master：
   master 才有 `team-kill`、bare-prefix 拒绝、`auto_pickup_next_task`，0.8.4 无）。
-- 流程硬契约：先 `TeamCreate`（无 `config.json` adapter 启动即 `adapter_startup_crash`），
+- **Claude Code 2.1.x 兼容补丁（上游 issue #88）**：2.1.x 的 team 成员行缺 `model`/
+  `prompt`，0.8.4 的 `claude_teams.models` 必填导致 wrapper MCP 校验全失败、teammate 被
+  误判为 LeadMember；`anyteamCompat` 在 uv 安装后及每次 HM 激活 / `magpie-install`
+  幂等放宽默认值并按 `team-lead` 区分成员类型（上游修复后可撤）。
+- 流程硬契约：旧版先 `TeamCreate`；Claude Code 2.1.353 起团队为**会话隐式单团队**
+  （工具面无 `TeamCreate`，启动即自动建 `teams/session-<id>/config.json`，直接
+  `Agent(name="codex-…", …)` 即可拉起 teammate）；adapter 启动时仍需 `config.json`
+  （缺失即 `adapter_startup_crash`）。
   spawn 前用 `claude-anyteam team-agent <name> --team <team> --model <分组> --effort
   <low|medium|high|xhigh>` 写 `~/.claude/teams/<team>/agents/<name>.json`（0.8.4 缺文件
   不报错而静默用 `~/.codex/config.toml` 的 `group/deepseek-flash`），spawn 后
@@ -407,7 +444,9 @@ Library 的 `claude-anyteam` skill）：
   模型分组见 `magpie models codex`（两个公共组：`group/deepseek-flash` 与 `group/z.ai`）；
   推荐 codex 实现/评审都写 `--model group/deepseek-flash` 或 `group/z.ai`，按角色用 `--effort` 区分。
 - 已实测：HM activate 同步设置；shim 路由带 per-agent 配置；后台 adapter 端到端完成任务
-  （注册→claim→App Server 写文件→`task_complete`→idle）；测试 team 已清理。Claude Code
+  （注册→claim→App Server 写文件→`task_complete`→idle）；2026-12-19 在 Claude Code
+  2.1.353 上真实 `Agent(name="codex-*")` 端到端通过（约 16s 写文件并用 `send_message`
+  回 `DONE`，修复 `anyteamCompat` 前该回传被校验拒绝）；测试 team 已清理。Claude Code
   插件（marketplace）未装（安装超时 rc=124），不阻塞；wrapper MCP 诊断报 13/19 工具但实测可用。
 
 ## 敏感信息

@@ -50,8 +50,6 @@
       enable = true;
       repositories = [
         "${config.home.homeDirectory}/code/nixos-config"
-        "${config.home.homeDirectory}/code/vsct"
-        "${config.home.homeDirectory}/code/isid"
       ];
     };
     # 注册 filter.lfs.* 并安装 git-lfs；全局 ~/.config/git/config 只读，

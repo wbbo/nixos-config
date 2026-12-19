@@ -60,11 +60,15 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 | 文件 | 内容 |
 |---|---|
-| `modules/home/programs/magpie.nix` | `anyteamShim`；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_ANYTEAM_*_BINARY`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段 |
+| `modules/home/programs/magpie.nix` | `anyteamShim`；`anyteamCompat`（Claude 2.1.x team 配置兼容补丁）；`atlassianMcp`（经 `home.file` 装到 `~/.local/bin/mcp-atlassian-local`，供 `magpie library mcp here` 本机覆盖）；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80`、`CLAUDE_ANYTEAM_*_BINARY`、`$schema`、`permissions.deny`；`claudeModels` 只投影本机 `~/.claude/settings.json`（含 `CLAUDE_CODE_MODEL_CAPABILITIES`、压缩/输出、`modelPicker`）；`codex-settings` 写 `features.async_compaction.model_async_compact_threshold_percent=80`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段与 MCP `here` 本机覆盖 |
 | `modules/home/programs/claude-title-hook.py` | Claude 终端标签兜底：`/goal`、AI 标题失败、恢复无标题旧会话时把标题设为会话名（已有 AI/自定义标题不干预） |
 | `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链） |
-| `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成（不写 `model`/`ANTHROPIC_BASE_URL`，那两个归 Magpie 自管） |
-| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536` 与内置 `[tui].status_line`，并清理自定义状态行 provider 字段 |
+| `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成；`claudeModels` 投影 `ANTHROPIC_DEFAULT_*`、能力声明、压缩/输出、`modelPicker`（`ANTHROPIC_BASE_URL` 非空则保留原值，如 bili 代理链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425`）；统一 `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80` |
+| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段 |
+
+> 统一压缩/输出上限：Magpie 侧 `agentCompactPcts.claude=80`、`agentCompactPcts.codex=80`、
+> `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；
+> Codex 前台自动压缩阈值由 Magpie 生成到 `~/.codex/magpie-models.json`（DeepSeek 838860、z.ai 800000）。
 
 > `CLAUDE_CODE_TEAMMATE_COMMAND` 指向 nix store 里的 shim 路径，**每次
 > `nix flake update` 后 hash 会变** → 需再跑一次 `./build.sh`（激活钩子自动重写
@@ -77,6 +81,15 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 （整个 `permissions` 对象为空时一并移除），避免历史白名单残留与 skip-permissions
 并存；此前维护的 `Write(~/.claude/teams/**)` / `Bash(claude-anyteam ...)` 等条目
 已全部退役，不再在仓库中出现。
+
+按社区最佳实践补上 `permissions.deny` 安全网（Claude Code 2.1.353 实测 deny 规则在
+`bypassPermissions` 下仍生效，allow/ask 不生效）：保护 `.env*` / `secrets/**` /
+`~/.ssh/id_{rsa,ed25519,ecdsa,dsa}` / `~/.aws/credentials` / `~/.config/gh/hosts.yml` 以及 sops-nix 明文
+密钥 `/run/secrets/**`、`/run/secrets-for-users/**`；拦截 `rm -rf /`、`rm -rf ~`、
+`git push --force*`、`git push -f*`、`git reset --hard*`。钩子与已有 deny 条目合并
+去重（不覆盖其他机器/S3 追加的规则）。deny 只约束对应工具，Bash 读取仍可绕过
+（真正隔离需 sandbox）；settings 同时写入 `$schema`
+（`https://json.schemastore.org/claude-code-settings.json`）供编辑器校验。
 
 ## 五、版本边界与升级
 
@@ -100,6 +113,15 @@ git+https://github.com/JonathanRosado/claude-anyteam@34cc421...`。实测本机�
 tarball 下载也不稳，因此暂留在 PyPI 0.8.4。若日后升级，记得：`team-kill` 才真正可
 用、可加 `CLAUDE_ANYTEAM_ALLOW_BARE_PREFIX` 说明、`turn_timeout_s` 默认变化。
 
+**Claude Code 2.1.x 配置兼容补丁（上游 issue #88）**：2.1.x 的 team config 不再给
+team-lead/teammate 写 `model`、teammate 也不再带 `prompt`，而 0.8.4 的
+`claude_teams.models` 把二者设为必填，导致 wrapper MCP 的 `send_message` /
+`read_config` 全部 `TeamConfig` 校验失败；缺 `prompt` 还会把 teammate 误判为
+LeadMember（丢 capabilities/color）。`anyteamCompat` 在 uv 安装后（以及每次 HM 激活 /
+`magpie-install`）幂等打补丁：`LeadMember/TeammateMember.model` 与
+`TeammateMember.prompt` 放宽为空串默认值，并按 `name`/`agentType` 的 `team-lead`
+区分成员类型；上游修复后此步无操作，可直接删除。
+
 ## 六、标准工作流（lead 视角）
 
 1. **TeamCreate** 建 team（无 `config.json` 时 adapter 启动即崩，诊断
@@ -116,6 +138,11 @@ tarball 下载也不稳，因此暂留在 PyPI 0.8.4。若日后升级，记得�
    `visibility-tail --from-start`。
 6. **收尾**：`SendMessage(type="shutdown_request")` → `team-prune-dead --team <team> --yes`；
    彻底清空则停掉 adapter 进程后删 `~/.claude/teams/<team>` 与 `~/.claude/tasks/<team>`。
+
+> Claude Code 2.1.353 起团队是**会话隐式单团队**（工具面无 `TeamCreate`）：会话启动
+> 即自动生成 `~/.claude/teams/session-<id>/config.json`，直接 `Agent(name="codex-…",
+> subagent_type="general-purpose", prompt=…)` 即可拉起 teammate；上面第 1 步的
+> `TeamCreate` 仅适用于更早版本。
 
 ### 模型/角色分工（Magpie 分组）
 
@@ -148,15 +175,31 @@ Claude Code 只展示两个公共路由组，`/model` 菜单共三行：
 不再为档位建单模型专用组（`deepseek-flash-qoder/-official/-inone`、`glm-5.3-flash`、
 `glm-5.4`）；也不要把 Qoder 组写进 `modelPicker.options`（会重复行 + Custom model 追加行）。
 
-收敛由 `modules/home/programs/magpie.nix` 的 `claudeModels`（`magpie-claude-models` 脚本）执行：
-`providers.json` 若残留那五个专用组则 `magpie provider on` + `magpie group rm` 清掉；
-`ANTHROPIC_BASE_URL` 被断开时 `magpie claude group/deepseek-flash` 重连；
-`magpie visible claude all` 保持全量可见；最后 jq 原子投影 `~/.claude/settings.json`
-（主模型若属于两个公共组则保留，否则删 `model`）。Home Manager 激活、`magpie-install`
-末尾、`magpie-hooks-watch` 监听 `~/.claude/settings.json` 与
-`~/.config/magpie/{settings,providers}.json` 时都会校正，避免被 S3 同步或另一台电脑覆盖。
+收敛由 `modules/home/programs/magpie.nix` 的 `claudeModels`（`magpie-claude-models` 脚本）
+**只对本机 `~/.claude/settings.json`** 做 jq 原子投影（主模型属于两个公共组则保留，否则删
+`model` 让 Default 生效；`ANTHROPIC_BASE_URL` 非空保留，为空才补本机网关）。它不再调用
+`magpie provider on` / `group rm` / `claude` / `visible claude all`，不改共享的
+`providers.json` / `settings.json` / `library.json`；两分组与菜单为手动一次性收敛。
+Home Manager 激活、`magpie-install` 末尾、`magpie-hooks-watch` 监听 `~/.claude/settings.json`
+时校正。
+同一脚本还会把 `CLAUDE_CODE_MODEL_CAPABILITIES` 收敛为当前两组
+（`group/deepseek-flash=effort,xhigh_effort,max_effort;group/z.ai=effort,xhigh_effort,max_effort`），
+避免旧分组名残留导致 Claude Code 误判当前模型不支持 effort。
 
-## 七、验证结果（2026-12-18 实测）
+**双向同步边界**：`magpie s3` 保持双向同步（`sync.json` 有 `agents: true`、无 `followServer`，
+网关每 3 分钟自动同步），共享的 `providers.json` / `settings.json` / `library.json` /
+`billion-context.json` 以 S3 两端最新为准；本机后台不再自动删组或改写共享 Library。
+跨平台 MCP 命令差异用 `magpie library mcp here <name> ...` 固定在本机（与 `shared` 字段分离，
+不会被 S3 覆盖其他设备）；**不要**用 `magpie library mcp set <name> env=...` 改共享 env。
+`magpie-install` 仅在 `command/args` 缺失或不匹配时幂等维护本机 `bili` / `atlassian` 的 `here`
+值（分别指向 nixpkgs node + `claude-mcp-entry.js` 和 `~/.local/bin/mcp-atlassian-local`；链接
+尚未建立时先回退到构建产物路径）。`library rtk on codex` 仅在 Codex 缺 RTK hook 时调用，避免
+把共享 Library 的 Windows bili hook 反复写回；S3 配置与 `claudeModels` 之后再次运行
+`hookProjector` 收尾。`claude_download_off` 写 `settings.json` 的 `claudeCodeNoDownload`
+是本机字段（实测切换后 `magpie s3 preview` 仍显示 `settings: the same on both`），不会把
+本机“禁止自动下载”推到其他设备。
+
+## 七、验证结果（2026-12-18 / 12-19 实测）
 
 - **repo → settings 同步**：`nix build --impure --expr '...home.activationPackage'` 构建
   新 HM 代际并直接跑 `activate`（免 root），`teammateMode=tmux`，
@@ -176,9 +219,16 @@ Claude Code 只展示两个公共路由组，`/model` 菜单共三行：
   （`codex-cli 0.178.0`）执行命令写出 `/tmp/anyteam-smoke/hello.txt`（17B）→
   `turn_completed structured:true` → `task.completed` → `idle.sent`；lead inbox 收到
   `agent_registered` / `task_complete` / `idle_notification` 三条。
-- 测试 team/进程已全部清理（`~/.claude/teams`、`~/.claude/tasks` 为空）。
-- 仍待用户执行：`sudo ./build.sh` 做系统级 switch（tmux 才进 `/etc/profiles/per-user/wbb/bin`；
-  在那之前 `command -v tmux` 为空，真实 Claude Code 的 tmux teammate pane 需要它）。
+- 2026-12-18 的临时测试 team/进程已全部清理；Claude Code 2.1.353 起每个会话会
+  自动创建 `~/.claude/teams/session-<id>`，属正常残留（`leadProcess.pid` 均已退出）。
+- `sudo ./build.sh` 已于 2026-12-19 完成系统级 switch，tmux 已在
+  `/etc/profiles/per-user/wbb/bin/tmux`，真实 Claude Code 的 tmux teammate pane 可用。
+- **2026-12-19 真实 Claude lead 端到端（2.1.353）**：新开 Claude 会话 → `Agent(name="codex-e2e")`
+  → `CLAUDE_CODE_TEAMMATE_COMMAND` → tmux pane → anyteam adapter → Codex App Server 写出
+  `/tmp/.../out3.txt`（`anyteam-ok`）→ wrapper `send_message` 回 `DONE`（约 16s）。期间
+  发现 team-lead 缺 `model` 导致 wrapper MCP 全量校验失败（上游 issue #88），已由
+  `anyteamCompat` 固定修复；`permissions.deny` 在 `--dangerously-skip-permissions` 下也
+  实测生效。
 
 ## 八、已知限制 / 排查
 
