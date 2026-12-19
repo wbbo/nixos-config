@@ -27,6 +27,50 @@ let
     esac
   '';
 
+  # 2.1.x 的 team config 不再给 team-lead/teammate 写 `model` 字段、teammate 也
+  # wrapper MCP 的 send_message / read_config 全部 TeamConfig 校验失败；缺
+  # prompt 还会把 teammate 误判为 LeadMember（丢 capabilities/color）。uv 安装
+  # 后幂等打补丁（放宽 model/prompt 默认值 + 按 team-lead 区分成员类型）。
+    set -euo pipefail
+    MODELS=""
+      if [ -f "$f" ]; then MODELS="$f"; fi
+    done
+    [ -n "$MODELS" ] || exit 0
+    ${pkgs.python3}/bin/python3 - "$MODELS" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+updated = text.replace("    model: str\n", "    model: str = \"\"\n")
+updated = updated.replace("    prompt: str\n", "    prompt: str = \"\"\n")
+old = """def _discriminate_member(v: Any) -> str:
+    if isinstance(v, dict):
+        return "teammate" if "prompt" in v else "lead"
+    if isinstance(v, TeammateMember):
+        return "teammate"
+    return "lead"
+"""
+new = """def _discriminate_member(v: Any) -> str:
+    if isinstance(v, dict):
+        if "prompt" in v:
+            return "teammate"
+        if v.get("name") == "team-lead" or v.get("agentType") == "team-lead":
+            return "lead"
+        if "backendType" in v or "color" in v:
+            return "teammate"
+        return "lead"
+    if isinstance(v, TeammateMember):
+        return "teammate"
+    return "lead"
+"""
+if old in updated:
+    updated = updated.replace(old, new)
+if updated != text:
+    path.write_text(updated, encoding="utf-8")
+PY
+  '';
+
   hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
     set -euo pipefail
 
@@ -276,39 +320,18 @@ normalize_codex_config()
 PY
   '';
 
-  # deepseek-flash、z.ai 两个组；五个单模型专用组永久移除并由本机脚本幂等清理。
+  # 能力声明等），不改共享的 providers.json / settings.json / library.json。
+  # 两分组与模型菜单已手动收敛；共享配置由 Magpie S3 双向同步，其他设备的修改变更
+  # 不会再被本机脚本删组或改写可见性。
   # 菜单用内置 Default 行承载 DeepSeek-Flash 主模型，另两行直接选择两个路由组。
     set -euo pipefail
-    M="$HOME/.local/bin/magpie"
-    [ -x "$M" ] || exit 0
     JQ=${pkgs.jq}/bin/jq
 
     mkdir -p "$HOME/.cache/magpie"
     ${pkgs.util-linux}/bin/flock 9
 
-    PROVIDERS="$HOME/.config/magpie/providers.json"
-    provider_on() {
-      "$JQ" -e --arg id "$1" 'any(.providers[]; .id == $id and (.off != true))' \
-        "$PROVIDERS" >/dev/null 2>&1
-    }
-
-    groups_ok() {
-      [ -r "$PROVIDERS" ] || return 1
-      provider_on zai || return 1
-      provider_on deepseek || return 1
-      "$JQ" -e '
-        ([.groups[] | select(.hidden != true and
-            (.id == "deepseek-flash-qoder" or .id == "deepseek-flash-official" or
-             .id == "deepseek-flash-inone" or .id == "glm-5.3-flash" or .id == "glm-5.4"))] | length) == 0 and
-        any(.groups[]; .hidden != true and .id == "z.ai") and
-        any(.groups[]; .hidden != true and .id == "deepseek-flash")
-      ' "$PROVIDERS" >/dev/null 2>&1
-    }
-
     desired_ok() {
       [ -r "$CFG" ] || return 1
-      [ -r "$HOME/.config/magpie/settings.json" ] || return 1
-      groups_ok || return 1
       "$JQ" -e '
         ((.model // "") as $m |
           ($m == "" or $m == "group/deepseek-flash" or $m == "group/deepseek-flash[1m]" or
@@ -326,30 +349,10 @@ PY
           {model:"group/deepseek-flash[1m]",label:"DeepSeek-Flash",description:"routing group · via magpie"},
           {model:"group/z.ai[1m]",label:"z.ai",description:"routing group · via magpie"}
         ])
-      ' "$CFG" >/dev/null 2>&1 || return 1
-        "$HOME/.config/magpie/settings.json" >/dev/null 2>&1
+      ' "$CFG" >/dev/null 2>&1
     }
 
     desired_ok && exit 0
-
-    if ! groups_ok; then
-      # 与本机保持一致：删除 S3 同步带回来的五个专用组，只保留两个公共组。
-      "$M" provider on zai >/dev/null 2>&1 || true
-      "$M" provider on deepseek >/dev/null 2>&1 || true
-      "$M" group rm \
-        deepseek-flash-qoder \
-        deepseek-flash-official \
-        deepseek-flash-inone \
-        glm-5.3-flash \
-        glm-5.4 >/dev/null 2>&1 || true
-    fi
-
-    # 重新接上路由，再由下方投影恢复可用组。
-    if ! "$JQ" -e '(.env.ANTHROPIC_BASE_URL // "") != ""' "$CFG" >/dev/null 2>&1; then
-    fi
-
-      "$HOME/.config/magpie/settings.json" >/dev/null 2>&1; then
-    fi
 
     "$JQ" '
       (if ((.model // "") == "" or .model == "group/deepseek-flash" or .model == "group/deepseek-flash[1m]" or
@@ -363,6 +366,9 @@ PY
       | .env.ANTHROPIC_SMALL_FAST_MODEL = "group/deepseek-flash[1m]"
       | del(.env.ANTHROPIC_DEFAULT_FABLE_MODEL)
       | .env.ANTHROPIC_AUTH_TOKEN = "magpie"
+      | if ((.env.ANTHROPIC_BASE_URL // "") == "") then
+          .env.ANTHROPIC_BASE_URL = "http://127.0.0.1:3425"
+        else . end
       | .modelPicker = {
           replaceBuiltInOptions: true,
           options: [
@@ -376,108 +382,12 @@ PY
     mv "$CFG.tmp.$$" "$CFG"
   '';
 
-  # billion-context（bili）的外部摘要目标跟随 Magpie 当前主路由组：
-  # 旧配置写死 group/auto，Magpie 收敛为 group/deepseek-flash / group/z.ai 后
-  # 摘要请求返回 404；而 S3 同步（library.bili）还会把旧配置带回来。本脚本
-  # 幂等校正 targets / contextWindow / budget，并通知运行中的 bili 热重载。
-  # 的 model → providers.json 的 groupOrder/可见组首项。
-  biliSync = pkgs.writeShellScript "magpie-bili-sync" ''
-    set -euo pipefail
-    CFG="$HOME/.config/billion-context/billion-context.json"
-    PROVIDERS="$HOME/.config/magpie/providers.json"
-    [ -f "$CFG" ] || exit 0
-    [ -r "$PROVIDERS" ] || exit 0
-    JQ=${pkgs.jq}/bin/jq
-    CURL=${pkgs.curl}/bin/curl
-
-    mkdir -p "$HOME/.cache/magpie"
-    exec 9>"$HOME/.cache/magpie/bili-models.lock"
-    ${pkgs.util-linux}/bin/flock 9
-
-    group_visible() {
-      "$JQ" -e --arg id "$1" 'any(.groups[]; .hidden != true and .id == $id)' \
-        "$PROVIDERS" >/dev/null 2>&1
-    }
-
-    model=""
-      cand="$(printf '%s' "$cand" | sed 's/\[1m\]$//')"
-      case "$cand" in
-        group/*) group_visible "''${cand#group/}" && model="$cand" ;;
-      esac
-    fi
-    # 2) Codex 当前模型
-    if [ -z "$model" ] && [ -r "$HOME/.codex/config.toml" ]; then
-      cand="$(sed -n 's/^[[:space:]]*model[[:space:]]*=[[:space:]]*"\(group\/[^"]*\)".*/\1/p' "$HOME/.codex/config.toml" | head -n 1 || true)"
-      case "$cand" in
-        group/*) group_visible "''${cand#group/}" && model="$cand" ;;
-      esac
-    fi
-    # 3) providers.json：groupOrder 中首个可见组，否则首个可见组
-    if [ -z "$model" ]; then
-      gid="$("$JQ" -r '
-        ([.groups[] | select(.hidden != true) | .id]) as $vis
-        | (([.groupOrder[] | . as $id | select(($vis | index($id)) != null)]) + $vis)[0] // empty
-      ' "$PROVIDERS" 2>/dev/null || true)"
-      [ -n "$gid" ] && model="group/$gid"
-    fi
-    [ -n "$model" ] || exit 0
-
-    # 上下文窗口从 Magpie /v1/models 读取；不可达时保留旧值，最后回退 1M。
-    cw=""
-    models_json="$("$CURL" -fsS --max-time 2 http://127.0.0.1:3425/v1/models 2>/dev/null || true)"
-    if [ -n "$models_json" ]; then
-      cw="$(printf '%s' "$models_json" | "$JQ" -r --arg id "$model" '
-        [.data[]? | select(.id == $id) | (.context_window // .context_length // .max_input_tokens // empty)][0] // empty
-      ' 2>/dev/null || true)"
-    fi
-    case "$cw" in ""|*[!0-9]*) cw="" ;; esac
-    if [ -z "$cw" ]; then
-      cw="$("$JQ" -r --arg id "$model" '.providers.magpie.models[$id].contextWindow // empty' "$CFG" 2>/dev/null || true)"
-    fi
-    case "$cw" in ""|*[!0-9]*) cw=1048576 ;; esac
-
-    target="magpie/$model"
-    tmp="$CFG.tmp.$$"
-    "$JQ" --arg target "$target" --arg model "$model" --argjson cw "$cw" '
-      .providers = (.providers // {})
-      | .providers.magpie = ((.providers.magpie // {}) + {
-          api: (.providers.magpie.api // "openai"),
-          baseUrl: (.providers.magpie.baseUrl // "http://127.0.0.1:3425/v1"),
-          credentialRef: (.providers.magpie.credentialRef // "magpie"),
-          models: { ($model): { contextWindow: $cw } }
-        })
-      | .compress = (.compress // {})
-      | .compress.externalSummary = ((.compress.externalSummary // {}) + {
-          enabled: true,
-          targets: [$target],
-          budget: ((.compress.externalSummary.budget // {}) + {
-            totalTimeoutMs: 180000,
-            targetTimeoutMs: 120000,
-            maxSummaryBytes: 65536
-          })
-        })
-    ' "$CFG" > "$tmp"
-    "$JQ" -e . "$tmp" >/dev/null 2>&1
-    if cmp -s "$tmp" "$CFG"; then
-      rm -f "$tmp"
-      exit 0
-    fi
-    chmod --reference="$CFG" "$tmp" 2>/dev/null || chmod 600 "$tmp"
-    mv "$tmp" "$CFG"
-    # 运行中的 bili 热重载配置；未启动时忽略（下次启动即读取新配置）。
-    "$CURL" -fsS --max-time 3 -X POST http://127.0.0.1:18787/__bili/config/reload >/dev/null 2>&1 || true
-  '';
-
   hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
     set -o pipefail
     ${hookProjector}
-    ${biliSync}
-    mkdir -p "$HOME/.config/billion-context"
     ${pkgs.inotify-tools}/bin/inotifywait -m \
       -e close_write,move,create --format '%w%f' \
       while IFS= read -r file; do
-        case "$file" in
-        esac
         case "$file" in
         esac
         case "$file" in
@@ -491,6 +401,11 @@ in
   # 当前仅 0.41，故由 Magpie 的官方安装器安装到 ~/.local/bin。
   home.packages = [ pkgs.bubblewrap pkgs.tmux ];
 
+  # 本机 atlassian MCP 启动器：库里的 shared 命令是 Windows 路径，本机覆盖
+  # （magpie library mcp here）需要一个长期稳定的路径；home.file 软链随
+  # rebuild 更新而路径不变，且避免单文件脚本直接进 home.packages 无法并入环境。
+  home.file.".local/bin/mcp-atlassian-local".source = atlassianMcp;
+
   # 将标题设为会话名（已有 AI/自定义标题不干预）。
 
   # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
@@ -502,10 +417,33 @@ in
       printf '{}\n' > "$CFG"
     fi
     if ! ${pkgs.jq}/bin/jq --arg home "$HOME" --arg anyteamShim "${anyteamShim}" '
-      .language = "chinese"
+      | .language = "chinese"
       | .attribution = {commit: "", pr: "", sessionUrl: false}
       | .teammateMode = "tmux"
-      | if (.permissions | type) == "object" then .permissions |= del(.allow) else . end
+      # deny 规则在 bypassPermissions 下仍生效（社区安全网）：保护明文密钥/常见凭据
+      # 并拦截高危命令。已有 deny 条目会合并保留。
+      | .permissions = ((if (.permissions | type) == "object" then .permissions else {} end)
+          | del(.allow)
+          | .deny = (((.deny // []) + [
+              "Read(./.env)",
+              "Read(./.env.*)",
+              "Read(./secrets/**)",
+              "Read(~/.ssh/id_rsa)",
+              "Read(~/.ssh/id_ed25519)",
+              "Read(~/.ssh/id_ecdsa)",
+              "Read(~/.ssh/id_dsa)",
+              "Read(~/.ssh/*.pem)",
+              "Read(~/.aws/credentials)",
+              "Read(~/.config/gh/hosts.yml)",
+              "Read(//run/secrets/**)",
+              "Read(//run/secrets-for-users/**)",
+              "Bash(rm -rf /)",
+              "Bash(rm -rf ~)",
+              "Bash(git push --force*)",
+              "Bash(git push -f)",
+              "Bash(git push -f *)",
+              "Bash(git reset --hard*)"
+            ]) | unique))
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
       | .statusLine = {
           type: "command",
@@ -514,6 +452,7 @@ in
       | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL) else . end
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
+          # settings.json 的 agentCompactPcts，本机显式固定避免被同步覆盖。
           # billion-context 受管块只在字段缺失时写入 DISABLE_AUTO_COMPACT=1；
           DISABLE_AUTO_COMPACT: "0",
         })
@@ -526,18 +465,17 @@ in
     mv "$CFG.tmp.$$" "$CFG"
   '';
 
-  # 每次 switch 后也收敛一次；Magpie 尚未安装时脚本自行跳过。
   '';
 
   # 回写后由 magpie-hooks-watch / magpie-install 再次收敛。
     ${hookProjector} || true
   '';
 
-  # bili 外部摘要目标与 Magpie 主路由组保持一致（S3 回写旧配置后也会被
-  # magpie-hooks-watch 纠正；这里在每次 switch 时先收敛一次）。
-  home.activation.bili-sync = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    ${biliSync} || true
+  # 成员行缺 model/prompt 字段，wrapper MCP 会全部校验失败；uv tool 重装后由
+  # magpie-install 再次打补丁。
+    ${anyteamCompat} || true
   '';
+
   # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
   # model_catalog_json、openai_base_url、model_providers、mcp_servers 和
   # hooks.state 等 Magpie/Codex 动态字段保持原样。
@@ -581,6 +519,14 @@ try:
 
     features = table(doc, "features")
     features["goals"] = True
+    # 上下文自动压缩统一 80%：Codex 前台阈值由 Magpie 写入
+    # ~/.codex/magpie-models.json（agentCompactPcts.codex=80），后台异步压缩
+    # 阈值写在 features.async_compaction 表里。
+    if not isinstance(features.get("async_compaction"), dict):
+        features["async_compaction"] = tomlkit.table()
+    async_compaction = features["async_compaction"]
+    async_compaction["enabled"] = True
+    async_compaction["model_async_compact_threshold_percent"] = 80
     # Codex 0.178/0.179 中自定义 status line provider 与内置 [tui].status_line
     # 互斥（选中 provider 后 refresh_provider_footer 直接 return，内置字段整段不渲染），
     # 因此优先显示内置 status_line，不启用 Magpie 的 Codex provider。
@@ -666,6 +612,12 @@ PY
   };
 
   systemd.user.services.magpie-install = {
+    Unit = {
+      # 正在运行的补装任务不参与 Home Manager 的 sd-switch 切换：
+      # 该 oneshot 最长可跑 20 分钟，sd-switch 默认只等 120 秒，
+      # 重启它会让 rebuild 在 post-reload 阶段超时退出码 4。
+      X-SwitchMethod = "keep-old";
+    };
     # 由 timer 拉起，不进入 default.target；否则 Home Manager 激活的 sd-switch
     # 会等待该 oneshot，超过 HM 的 5 分钟超时后整次用户配置切换失败。
     Service = {
@@ -788,7 +740,16 @@ PY
               NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 1; else print 0 }
             ')
             if [ "$RTK_NEW" = 1 ]; then
-              "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
+              # 仅当 Codex 还没有 RTK hook 时才调用：该命令会套用共享 Library 的
+              # hooks（含 Windows bili hook），每次无条件调用都会写回再由 projector
+              # 清理，造成无意义的本地抖动。
+              if [ ! -f "$HOME/.codex/hooks.json" ] \
+                || ! ${pkgs.jq}/bin/jq -e '
+                  [(.hooks.PreToolUse // [])[] | .hooks // [] | .[] | .command // ""]
+                  | any(contains("rtk hook codex"))
+                ' "$HOME/.codex/hooks.json" >/dev/null 2>&1; then
+                "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
+              fi
             fi
           fi
         fi
@@ -814,6 +775,9 @@ PY
           fi
         fi
 
+        # teammate 类型判定（上游 issue #88）；uv tool 重装/升级后自动重打。
+        ${anyteamCompat} || true
+
         # billion-context 与 Magpie Library 集成：安装到 ~/.local，供本机
         # hooks/MCP 的绝对路径使用；已安装时只确保 PATH 链接存在。
         export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$PATH"
@@ -829,12 +793,30 @@ PY
             chmod +x "$BILI_ROOT/dist/index.js"
             ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili"
             ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili-proxy"
-            # MCP 的本机启动命令覆盖：不影响 S3 上其他设备的 Windows 命令。
-            "$HOME/.local/bin/magpie" library mcp here bili \
-            "$HOME/.local/bin/magpie" library mcp here atlassian \
-              ${atlassianMcp} >/dev/null 2>&1 || true
-            "$HOME/.local/bin/magpie" library mcp set bili \
-              env=BILI_MCP_PROXY=http://127.0.0.1:18787 >/dev/null 2>&1 || true
+            # MCP 的本机启动命令覆盖：`magpie library mcp here` 只改本机
+            # command/args，不写 shared 字段（S3 双向同步对比 shared），因此不会
+            # 覆盖其他设备的命令；仅在发现本机值缺失/变化时收敛，避免每轮都
+            # 重写 agent 配置。不要用 `magpie library mcp set ... env=...` 改共享
+            # env，那会随 S3 推到其他设备。
+            BILI_NODE="${pkgs.nodejs}/bin/node"
+            if ! "$HOME/.local/bin/magpie" library mcp show bili 2>/dev/null | ${pkgs.jq}/bin/jq -e \
+              --arg cmd "$BILI_NODE" --arg entry "$BILI_ENTRY" '
+                .command == $cmd and ((.args // []) == [$entry])
+              ' >/dev/null 2>&1; then
+              "$HOME/.local/bin/magpie" library mcp here bili "$BILI_NODE" "$BILI_ENTRY" >/dev/null 2>&1 || true
+            fi
+          fi
+          # atlassian 本机覆盖与 bili 安装解耦；home.file 软链未建立前先回退到构建产物
+          # 路径，switch 后自动收敛到稳定的 ~/.local/bin/mcp-atlassian-local。
+          ATL_LOCAL="$HOME/.local/bin/mcp-atlassian-local"
+          [ -x "$ATL_LOCAL" ] || ATL_LOCAL="${atlassianMcp}"
+          if [ -x "$ATL_LOCAL" ]; then
+            if ! "$HOME/.local/bin/magpie" library mcp show atlassian 2>/dev/null | ${pkgs.jq}/bin/jq -e \
+              --arg cmd "$ATL_LOCAL" '
+                .command == $cmd and ((.args // []) == [])
+              ' >/dev/null 2>&1; then
+              "$HOME/.local/bin/magpie" library mcp here atlassian "$ATL_LOCAL" >/dev/null 2>&1 || true
+            fi
           fi
         fi
 
@@ -866,20 +848,33 @@ PY
         if [ -f "$CTX_CLI" ]; then
           chmod +x "$CTX_CLI"
           ln -sfn "$CTX_CLI" "$HOME/.local/bin/context-mode"
-            else
+          # 插件升级走网络且可能很慢，改为每天最多检查一次；缺插件时仍立即安装。
+          # 否则每 30 分钟的补装会把 timer 触发的 oneshot 拖到 2 分钟以上，
+          # 在 rebuild 的 sd-switch 阶段造成超时。
+          CTX_UPDATE_STAMP="$HOME/.local/state/magpie/context-mode-update.stamp"
+          mkdir -p "$(dirname "$CTX_UPDATE_STAMP")"
+          CTX_UPDATE_DUE=1
+          if [ -f "$CTX_UPDATE_STAMP" ] \
+            && [ -n "$(find "$CTX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
+            CTX_UPDATE_DUE=0
+          fi
+            elif [ "$CTX_UPDATE_DUE" = 1 ]; then
             fi
           fi
           # Codex 插件（官方 plugin 命令；已装则升级 marketplace + 重新信任 hooks）
           if [ -x "$HOME/.local/bin/codex" ]; then
             if ! "$HOME/.local/bin/codex" plugin list 2>/dev/null | grep -q 'context-mode@context-mode.*installed'; then
-              ${pkgs.coreutils}/bin/timeout 120 "$HOME/.local/bin/codex" plugin marketplace add mksglu/context-mode >/dev/null 2>&1 || true
-              ${pkgs.coreutils}/bin/timeout 120 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
-            else
-              ${pkgs.coreutils}/bin/timeout 120 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
+              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin marketplace add mksglu/context-mode >/dev/null 2>&1 || true
+              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
+            elif [ "$CTX_UPDATE_DUE" = 1 ]; then
+              ${pkgs.coreutils}/bin/timeout 30 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
             fi
             if ! "$HOME/.local/bin/context-mode" doctor --agents codex >/dev/null 2>&1; then
               ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
             fi
+          fi
+          if [ "$CTX_UPDATE_DUE" = 1 ]; then
+            touch "$CTX_UPDATE_STAMP"
           fi
         fi
 
@@ -929,14 +924,11 @@ PY
         # 首次启动时 magpie.service 因二进制尚不存在而被 ConditionPathExists
         # 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
         systemctl --user start magpie.service --no-block || true
-        # 需要网关已就绪，短暂等待后执行，失败由 watcher/timer 重试。
+        # 不再由 timer 自动覆盖。
         if [ -x "$HOME/.local/bin/magpie" ]; then
-          for i in 1 2 3 4 5; do
-            ${pkgs.curl}/bin/curl -fsS --max-time 1 http://127.0.0.1:3425/api/hello >/dev/null 2>&1 && break
-            sleep 1
-          done
-          ${biliSync} || echo "警告: bili 配置同步失败（稍后由 watcher 重试）"
         fi
+        # S3 首次同步或 Library 回写可能把 Windows bili hooks 再写进本机
+        ${hookProjector} || true
         if [ "$FAIL" = 1 ]; then
           sleep 30
           exit 1

@@ -42,7 +42,10 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 | 文件 | 内容 |
 |---|---|
 | `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链） |
-| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536` 与内置 `[tui].status_line`，并清理自定义状态行 provider 字段 |
+| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段 |
+
+> `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；
+> Codex 前台自动压缩阈值由 Magpie 生成到 `~/.codex/magpie-models.json`（DeepSeek 838860、z.ai 800000）。
 
 > `nix flake update` 后 hash 会变** → 需再跑一次 `./build.sh`（激活钩子自动重写
 > settings.json）。这也是选择「钩子写路径」而非写死 `~/.local/bin` 软链的代价。
@@ -51,6 +54,13 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 （整个 `permissions` 对象为空时一并移除），避免历史白名单残留与 skip-permissions
 已全部退役，不再在仓库中出现。
+
+`bypassPermissions` 下仍生效，allow/ask 不生效）：保护 `.env*` / `secrets/**` /
+`~/.ssh/id_{rsa,ed25519,ecdsa,dsa}` / `~/.aws/credentials` / `~/.config/gh/hosts.yml` 以及 sops-nix 明文
+密钥 `/run/secrets/**`、`/run/secrets-for-users/**`；拦截 `rm -rf /`、`rm -rf ~`、
+`git push --force*`、`git push -f*`、`git reset --hard*`。钩子与已有 deny 条目合并
+去重（不覆盖其他机器/S3 追加的规则）。deny 只约束对应工具，Bash 读取仍可绕过
+（真正隔离需 sandbox）；settings 同时写入 `$schema`
 
 ## 五、版本边界与升级
 
@@ -72,6 +82,13 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 `git+https` 的 uv 解析会卡在 `Updating https://github.com/...`（240s 超时），
 tarball 下载也不稳，因此暂留在 PyPI 0.8.4。若日后升级，记得：`team-kill` 才真正可
 
+team-lead/teammate 写 `model`、teammate 也不再带 `prompt`，而 0.8.4 的
+`read_config` 全部 `TeamConfig` 校验失败；缺 `prompt` 还会把 teammate 误判为
+LeadMember（丢 capabilities/color）。`anyteamCompat` 在 uv 安装后（以及每次 HM 激活 /
+`magpie-install`）幂等打补丁：`LeadMember/TeammateMember.model` 与
+`TeammateMember.prompt` 放宽为空串默认值，并按 `name`/`agentType` 的 `team-lead`
+区分成员类型；上游修复后此步无操作，可直接删除。
+
 ## 六、标准工作流（lead 视角）
 
 1. **TeamCreate** 建 team（无 `config.json` 时 adapter 启动即崩，诊断
@@ -83,6 +100,9 @@ tarball 下载也不稳，因此暂留在 PyPI 0.8.4。若日后升级，记得�
 5. **观察**：`team-roster` / `team-config <name>` / `status` / `diagnose` /
    `visibility-tail --from-start`。
 6. **收尾**：`SendMessage(type="shutdown_request")` → `team-prune-dead --team <team> --yes`；
+
+> subagent_type="general-purpose", prompt=…)` 即可拉起 teammate；上面第 1 步的
+> `TeamCreate` 仅适用于更早版本。
 
 ### 模型/角色分工（Magpie 分组）
 
@@ -111,11 +131,22 @@ high 档重角色别超过 2~3 个并发。
 不再为档位建单模型专用组（`deepseek-flash-qoder/-official/-inone`、`glm-5.3-flash`、
 `glm-5.4`）；也不要把 Qoder 组写进 `modelPicker.options`（会重复行 + Custom model 追加行）。
 
-`providers.json` 若残留那五个专用组则 `magpie provider on` + `magpie group rm` 清掉；
-（主模型若属于两个公共组则保留，否则删 `model`）。Home Manager 激活、`magpie-install`
-`~/.config/magpie/{settings,providers}.json` 时都会校正，避免被 S3 同步或另一台电脑覆盖。
+`model` 让 Default 生效；`ANTHROPIC_BASE_URL` 非空保留，为空才补本机网关）。它不再调用
+`providers.json` / `settings.json` / `library.json`；两分组与菜单为手动一次性收敛。
+时校正。
+（`group/deepseek-flash=effort,xhigh_effort,max_effort;group/z.ai=effort,xhigh_effort,max_effort`），
 
-## 七、验证结果（2026-12-18 实测）
+**双向同步边界**：`magpie s3` 保持双向同步（`sync.json` 有 `agents: true`、无 `followServer`，
+网关每 3 分钟自动同步），共享的 `providers.json` / `settings.json` / `library.json` /
+`billion-context.json` 以 S3 两端最新为准；本机后台不再自动删组或改写共享 Library。
+跨平台 MCP 命令差异用 `magpie library mcp here <name> ...` 固定在本机（与 `shared` 字段分离，
+不会被 S3 覆盖其他设备）；**不要**用 `magpie library mcp set <name> env=...` 改共享 env。
+`magpie-install` 仅在 `command/args` 缺失或不匹配时幂等维护本机 `bili` / `atlassian` 的 `here`
+尚未建立时先回退到构建产物路径）。`library rtk on codex` 仅在 Codex 缺 RTK hook 时调用，避免
+是本机字段（实测切换后 `magpie s3 preview` 仍显示 `settings: the same on both`），不会把
+本机“禁止自动下载”推到其他设备。
+
+## 七、验证结果（2026-12-18 / 12-19 实测）
 
 - **repo → settings 同步**：`nix build --impure --expr '...home.activationPackage'` 构建
   新 HM 代际并直接跑 `activate`（免 root），`teammateMode=tmux`，
@@ -131,7 +162,11 @@ high 档重角色别超过 2~3 个并发。
   （`codex-cli 0.178.0`）执行命令写出 `/tmp/anyteam-smoke/hello.txt`（17B）→
   `turn_completed structured:true` → `task.completed` → `idle.sent`；lead inbox 收到
   `agent_registered` / `task_complete` / `idle_notification` 三条。
-- 仍待用户执行：`sudo ./build.sh` 做系统级 switch（tmux 才进 `/etc/profiles/per-user/wbb/bin`；
+- `sudo ./build.sh` 已于 2026-12-19 完成系统级 switch，tmux 已在
+  `/tmp/.../out3.txt`（`anyteam-ok`）→ wrapper `send_message` 回 `DONE`（约 16s）。期间
+  发现 team-lead 缺 `model` 导致 wrapper MCP 全量校验失败（上游 issue #88），已由
+  `anyteamCompat` 固定修复；`permissions.deny` 在 `--dangerously-skip-permissions` 下也
+  实测生效。
 
 ## 八、已知限制 / 排查
 
