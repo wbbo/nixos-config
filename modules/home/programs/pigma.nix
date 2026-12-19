@@ -21,16 +21,16 @@
 let
   pigma = pkgs.rustPlatform.buildRustPackage {
     pname = "pigma";
-    version = "0.2.16";
+    version = "0.3.0";
 
     src = pkgs.fetchFromGitHub {
       owner = "akirco";
       repo = "pigma";
-      rev = "v0.2.16";
+      rev = "v0.3.0";
       # FOD 输出路径由该 hash 决定: 喂旧 hash 时 store/缓存里同名 outPath 直接
       # 替换旧源码 (不重新拉取), 构建"看似正常"实为旧文件 —— 换 rev 必须同步
       # 换 hash (fakeHash 试错拿 got: 值); 2026-09-25 切 fork 实测踩坑
-      hash = "sha256-Y543X/vChW+lBAEeSDtFFWOAKxaF2VEr9Z2dADeznBE=";
+      hash = "sha256-uR6U85S11XnTojy1ZEdqc7bhmFNp6ac3028o0JuX5uU=";
       # crates/y7dl 是 git submodule (sonar 的路径依赖), GitHub tarball
       # 不含 submodule, 缺它则 cargo 解析 sonar 依赖时报 ENOENT
       # (上游指向 akirco/y7dl, v0.2.15 已含同款 TOML 修复)
@@ -40,9 +40,14 @@ let
     # 强制 lld + x86-64-v3 的上游配置, Nix 沙箱无 lld 链接失败 (见文件头)
     postPatch = ''
       rm .cargo/config.toml
+      # 上游 [workspace.lints.rust] 设 unused_crate_dependencies = "deny":
+      # 依赖只在 lib 里用, bin 目标 (src/main.rs) 不引用 → cargo 把
+      # -D unused_crate_dependencies 传给 bin 编译, 26 个 extern crate 直接报错
+      # (上游 CI 构建 bin 时估计用 --cap-lints 或未触发)。降为 allow。
+      sed -i 's/unused_crate_dependencies = "deny"/unused_crate_dependencies = "allow"/' Cargo.toml
     '';
 
-    cargoHash = "sha256-2xwwhmG2bVh7fmG6mfqPHgCtbUd+DGOn+8uNjcioBho=";
+    cargoHash = "sha256-hwESsiv+qdpAbyvMsW1cZ3XeYJPj7CF86Tb9z2q8ng4=";
 
     nativeBuildInputs = [ pkgs.pkg-config ];
     buildInputs = [ pkgs.alsa-lib ];

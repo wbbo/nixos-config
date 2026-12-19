@@ -42,7 +42,8 @@ in {
   '';
 
   # LazyVim 运行依赖 (git 系统已有; lazygit/fd/rg 为 LazyVim 工具集成)
-  home.packages = with pkgs; [ lazygit fd ripgrep ];
+  # fd/ripgrep 由 modules/home/default.nix 统一提供, 此处只补 lazygit
+  home.packages = with pkgs; [ lazygit ];
 
   # LazyVim starter 配置 (lazy.nvim 首次启动自动安装插件)
   xdg.configFile."nvim" = {

@@ -1,22 +1,8 @@
-diff --git a/src/app/application.h b/src/app/application.h
-index c658414..ca5e0f9 100644
---- a/src/app/application.h
-+++ b/src/app/application.h
-@@ -296,7 +296,8 @@ private:
-   DependencyService m_dependencyService;
-   GammaService m_gammaService;
-   ScreenshotService m_screenshotService{
--      m_wayland, m_compositorPlatform, m_configService, m_notificationManager, &m_clipboardService
-+      m_wayland, m_compositorPlatform, m_configService, m_notificationManager, &m_clipboardService,
-+      &m_textInputService
-   };
-   std::unique_ptr<MprisService> m_mprisService;
-   std::unique_ptr<PowerProfilesService> m_powerProfilesService;
 diff --git a/src/capture/annotation_document.h b/src/capture/annotation_document.h
-index 3a552fc..0109ff6 100644
+index 6346aa3c5..1abdd988a 100644
 --- a/src/capture/annotation_document.h
 +++ b/src/capture/annotation_document.h
-@@ -56,6 +56,23 @@ namespace capture {
+@@ -54,6 +54,14 @@ namespace capture {
      AnnotationColor fill{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = 0.0F}; // Rectangle/Circle; a == 0 means no fill
      std::vector<AnnotationPoint> points;
      std::string text; // Text: content; Numbering: label
@@ -28,32 +14,15 @@ index 3a552fc..0109ff6 100644
 +    // select-all flag (Ctrl+A), drawn as a highlight behind the glyphs and cleared
 +    // before the annotation is committed.
 +    bool textSelected = false;
-+    // Editor-only state, same contract as textSelected: the live IME pre-edit (pinyin,
-+    // kana, ...) for the Text tool. Drawn after text as ordinary glyphs — no underline or
-+    // other marker, matching how noctalia's own text fields show the composing string.
-+    // The overlay claims
-+    // PREEDIT_SHOWN (see preeditVisible in textInputState), which is a promise that the
-+    // client draws the pre-edit itself — hint-respecting IMEs then keep it out of their
-+    // own window, so nothing would be visible anywhere if this were left unrendered.
-+    // Cleared on commit, on cancelled composition and when the text input ends.
-+    std::string textPreedit;
    };
  
    struct AnnotationRect {
 diff --git a/src/capture/annotation_overlay.cpp b/src/capture/annotation_overlay.cpp
-index a1bc313..05558fb 100644
+index 2f6f959f2..7ddff75fb 100644
 --- a/src/capture/annotation_overlay.cpp
 +++ b/src/capture/annotation_overlay.cpp
-@@ -33,6 +33,7 @@
- #include "ui/style.h"
- #include "util/string_utils.h"
- #include "wayland/layer_surface.h"
-+#include "wayland/text_input_service.h"
- #include "wayland/wayland_connection.h"
- #include "wayland/wayland_seat.h"
- 
-@@ -279,6 +280,34 @@ namespace capture {
-       cairo_restore(cr);
+@@ -377,6 +377,76 @@ namespace capture {
+       }
      }
  
 +    // Keeps a wrapped text block inside the canvas vertically: wrapping already caps the
@@ -84,13 +53,6 @@ index a1bc313..05558fb 100644
 +      annotation.points.front().y += shift;
 +    }
 +
-     [[nodiscard]] bool isFreehandTool(AnnotationTool tool) {
-       return tool == AnnotationTool::Brush || tool == AnnotationTool::Highlighter;
-     }
-@@ -429,6 +458,48 @@ namespace capture {
-       return AnnotationFillMode::Off;
-     }
- 
 +    // Drops up to `bytes` bytes from the end of `text`, never splitting a UTF-8 sequence.
 +    // delete_surrounding_text counts BYTES (text-input-unstable-v3), so a per-codepoint
 +    // loop would remove up to 3x the intended text for CJK.
@@ -133,246 +95,23 @@ index a1bc313..05558fb 100644
 +      return false;
 +    }
 +
-   } // namespace
- 
-   AnnotationToolState defaultAnnotationToolState() {
-@@ -563,6 +634,185 @@ namespace capture {
-     m_renderContext = renderContext;
-   }
- 
-+  void AnnotationOverlay::setTextInputService(TextInputService* service) { m_textInputService = service; }
-+
-+  // ---- TextInputClient (IME) ----
-+  // The Text tool used to consume raw wl_keyboard codepoints, which only ever yields
-+  // what the active layout maps directly; composed input (fcitx5, ibus, dead keys)
-+  // never arrives that way. While the text edit is open the overlay registers with the
-+  // shared TextInputService so zwp_text_input_v3 preedit/commit drive the annotation.
-+
-+  Annotation* AnnotationOverlay::activeTextAnnotation() {
-+    if (m_textInstance == nullptr || !m_textIndex.has_value()) {
-+      return nullptr;
-+    }
-+    return documentFor(*m_textInstance).active();
-+  }
-+
-+  void AnnotationOverlay::beginTextInput(Instance& instance) {
-+    if (m_textInputService == nullptr || instance.surface == nullptr) {
-+      return;
-+    }
-+    m_imePreedit.clear();
-+    m_textInputService->setFocusedClient(instance.surface->wlSurface(), this);
-+  }
-+
-+  void AnnotationOverlay::endTextInput() {
-+    m_imePreedit.clear();
-+    if (m_textInputService != nullptr) {
-+      m_textInputService->clearFocusedClient(this);
-+    }
-+  }
-+
-+  TextInputState AnnotationOverlay::textInputState() const {
-+    TextInputState state;
-+    if (m_textInstance == nullptr || !m_textIndex.has_value()) {
-+      return state;
-+    }
-+    // documentFor is non-const but a state query does not mutate the document.
-+    AnnotationDocument& doc = const_cast<AnnotationOverlay*>(this)->documentFor(*m_textInstance);
-+    const Annotation* target = doc.active();
-+    if (target == nullptr || target->points.empty()) {
-+      return state;
-+    }
-+    // No surrounding text: an annotation is a bare string with no surrounding context to
-+    // report, and claiming otherwise would have IMEs expect text we cannot supply.
-+    //
-+    // Pre-edit IS claimed (preeditVisible = true) because we draw it ourselves (see
-+    // textPreedit in annotation_document.h and the underline handling in
-+    // annotation_raster.cpp). This is a promise the IME relies on: with the hint set,
-+    // IMEs like fcitx5 keep the composition out of their own window, so a client that
-+    // claims it and renders nothing leaves the pinyin invisible *everywhere*. That was
-+    // exactly the original bug — the flag was false here, no drawing existed, and the
-+    // IME's own preedit line never appeared either.
-+    state.sendSurroundingText = false;
-+    state.preeditVisible = true;
-+    // Anchor the candidate window at the caret: end of the drawn text plus any live
-+    // preedit, one font-size tall. Annotation points are canvas-local (see
-+    // onCanvasPress, which subtracts canvasRect), while zwp_text_input_v3 wants
-+    // surface-local coordinates — so add the canvas origin back. It is (0,0) for the
-+    // full-screen Live/Frozen overlays but the centred image rect for region captures,
-+    // where omitting it parks the candidate window off the text.
-+    const auto textAdvance = [](const std::string& text, double font) {
-+      // ASCII/Latin ≈ 0.6em, CJK and other 3+-byte codepoints ≈ 1.0em. A flat 0.6em
-+      // undershot Chinese by 40%, which landed the window on the wrong wrapped line.
-+      double advance = 0.0;
-+      for (const char raw : text) {
-+        const auto byte = static_cast<unsigned char>(raw);
-+        if ((byte & 0xC0U) == 0x80U) {
-+          continue; // UTF-8 continuation byte
-+        }
-+        advance += (byte >= 0xE0U ? 1.0 : 0.6) * font;
-+      }
-+      return advance;
-+    };
-+    const auto font = static_cast<std::int32_t>(std::max(target->width, 1.0));
-+    const AnnotationPoint origin = target->points.front();
-+    const AnnotationRect& canvas = m_textInstance->canvasRect;
-+    const double advance =
-+        textAdvance(target->text, target->width) + textAdvance(m_imePreedit, target->width);
-+    // Wrap the estimated advance at textWrapWidth the same way Pango wraps the glyphs, so
-+    // the candidate window follows onto the wrapped line instead of marching past the edge.
-+    double caretOffsetX = advance;
-+    double caretOffsetY = -static_cast<double>(font);
-+    if (target->textWrapWidth > 0.0) {
-+      const double lineWidth = std::max(1.0, target->textWrapWidth);
-+      const auto row = static_cast<int>(advance / lineWidth);
-+      caretOffsetX = advance - (static_cast<double>(row) * lineWidth);
-+      caretOffsetY += static_cast<double>(row) * target->width * 1.2;
-+    }
-+    state.cursorRectX = static_cast<std::int32_t>(canvas.x + origin.x + caretOffsetX);
-+    state.cursorRectY = static_cast<std::int32_t>(canvas.y + origin.y + caretOffsetY);
-+    state.cursorRectWidth = 1;
-+    state.cursorRectHeight = font;
-+    return state;
-+  }
-+
-+  void AnnotationOverlay::textInputApplyEdit(const TextInputEdit& edit) {
-+    Annotation* target = activeTextAnnotation();
-+    if (target == nullptr || m_textInstance == nullptr) {
-+      return;
-+    }
-+    // delete_surrounding_text lengths are BYTE counts (text-input-unstable-v3); an empty
-+    // commit_string (a cancelled candidate) must not count as replacing the selection.
-+    const bool deletesText = edit.hasDelete && edit.deleteBeforeLength > 0;
-+    const bool commitsText = edit.hasCommitText && !edit.commitText.empty();
-+    bool changed = false;
-+    // A live select-all is consumed by the next committed edit, mirroring handleTextKey.
-+    if (target->textSelected && (commitsText || deletesText)) {
-+      target->text.clear();
-+      target->textSelected = false;
-+      changed = true;
-+    }
-+    if (deletesText && !target->text.empty()) {
-+      removeTrailingBytes(target->text, edit.deleteBeforeLength);
-+      changed = true;
-+    }
-+    if (commitsText) {
-+      target->text.append(edit.commitText);
-+      m_imePreedit.clear();
-+      target->textPreedit.clear();
-+      changed = true;
-+    }
-+    if (edit.hasPreedit) {
-+      m_imePreedit = edit.preeditText;
-+      // Mirror onto the annotation: that field is what the raster draws, and a pre-edit
-+      // change alone MUST count as a change — the early return below would otherwise
-+      // leave the drawn pinyin a keystroke behind.
-+      if (target->textPreedit != m_imePreedit) {
-+        target->textPreedit = m_imePreedit;
-+        changed = true;
-+      }
-+    } else if (!m_imePreedit.empty()) {
-+      // Composition ended without committing (IME cancelled): drop the pre-edit in both
-+      // places so neither the drawn text nor the caret anchor keeps a string that is
-+      // gone. An IME that clears by sending an empty preedit_string takes the branch
-+      // above instead; this covers the ones that simply stop sending.
-+      m_imePreedit.clear();
-+      target->textPreedit.clear();
-+      changed = true;
-+    }
-+    if (edit.submit) {
-+      // An IME may report Return as a submit action instead of forwarding the key, which
-+      // would otherwise leave the edit open with every later key swallowed.
-+      commitTextEdit();
-+      return;
-+    }
-+    if (!changed) {
-+      return;
-+    }
-+    Instance& inst = *m_textInstance;
-+    clampTextAnchorToCanvas(*target, inst.canvasRect.height);
-+    AnnotationDocument& doc = documentFor(inst);
-+    doc.touch();
-+    inst.renderedGeneration = doc.generation();
-+    redrawActive(inst);
-+    if (inst.surface != nullptr) {
-+      inst.surface->requestUpdateOnly();
-+    }
-+  }
-+
-+  void AnnotationOverlay::textInputResetPreedit() {
-+    m_imePreedit.clear();
-+    Annotation* target = activeTextAnnotation();
-+    if (target == nullptr || target->textPreedit.empty()) {
-+      return;
-+    }
-+    // Same reasoning as the cancel branch in handleAction: a pre-edit left on the
-+    // annotation would keep drawing pinyin the IME has already dropped.
-+    target->textPreedit.clear();
-+    if (m_textInstance != nullptr) {
-+      redrawActive(*m_textInstance);
-+      if (m_textInstance->surface != nullptr) {
-+        m_textInstance->surface->requestUpdateOnly();
-+      }
-+    }
-+  }
-+
-+  void AnnotationOverlay::textInputActivated(TextInputService& /*service*/) {}
-+
-+  void AnnotationOverlay::textInputDeactivated(TextInputService& /*service*/) {}
-+
-   void AnnotationOverlay::setExportCallback(ExportCallback callback) { m_onExport = std::move(callback); }
- 
-   void AnnotationOverlay::setFreezeCallback(FreezeCallback callback) { m_onFreeze = std::move(callback); }
-@@ -616,6 +866,12 @@ namespace capture {
+     const char* fillGlyph(AnnotationFillMode mode) {
+       switch (mode) {
+       case AnnotationFillMode::Off:
+@@ -641,6 +711,12 @@ namespace capture {
  
    void AnnotationOverlay::setCursorVisible(bool visible) { m_cursorVisible = visible; }
  
 +  void AnnotationOverlay::setTextFontFamily(const std::string& family) {
-+    // The rasterizer owns the Text tool's Pango layout (and the live pre-edit drawn into
-+    // it), so the typeface lives there rather than on the overlay.
++    // The rasterizer owns the Text tool's Pango layout, so the typeface lives there
++    // rather than on the overlay.
 +    setAnnotationTextFontFamily(family);
 +  }
 +
    bool AnnotationOverlay::cursorVisible() const noexcept {
      if (m_mode == AnnotationMode::Image) {
        return m_image.canToggleCursor() ? m_cursorVisible : m_image.cursorVisible;
-@@ -691,6 +947,7 @@ namespace capture {
-     m_gestureInstance = nullptr;
-     m_moveIndex.reset();
-     m_cropDragging = false;
-+    endTextInput();
-     m_textInstance = nullptr;
-     m_textIndex.reset();
-     m_strokePanelOpen = false;
-@@ -806,6 +1063,10 @@ namespace capture {
-   }
- 
-   void AnnotationOverlay::destroySurfaces() {
-+    // Clear the IME focus first: it commits the still-live wl_surface, while the surfaces
-+    // themselves are freed by m_instances.clear() below — doing this afterwards is a
-+    // use-after-free.
-+    endTextInput();
-     // A gesture cut short by the teardown (Freeze mid-drag, an output going away) has a
-     // snapshot pushed and a half-drawn annotation appended; roll it back rather than leave the
-     // document with an interaction nobody can close.
-@@ -1801,12 +2062,14 @@ namespace capture {
-         cairo_scale(cr, inst.canvasScale, inst.canvasScale);
-         renderAnnotation(cr, *target, inst.backgroundSurface, inst.canvasScale);
-         if (editingText) {
--          const AnnotationRect text = measureText(*target);
-+          // The block box is useless once the text wraps (longest-line width, full height),
-+          // so the caret comes from the layout's last line instead.
-+          const AnnotationRect caret = measureTextCaret(*target);
-           cairo_set_source_rgba(cr, target->stroke.r, target->stroke.g, target->stroke.b, target->stroke.a);
--          cairo_rectangle(cr, text.x + text.width, text.y, kCaretWidth, text.height);
-+          cairo_rectangle(cr, caret.x, caret.y, kCaretWidth, caret.height);
-           cairo_fill(cr);
-           bounds = unionRect(
--              bounds, AnnotationRect{.x = text.x + text.width, .y = text.y, .width = kCaretWidth, .height = text.height}
-+              bounds, AnnotationRect{.x = caret.x, .y = caret.y, .width = kCaretWidth, .height = caret.height}
-           );
-         }
-         cairo_restore(cr);
-@@ -1836,10 +2099,25 @@ namespace capture {
+@@ -1992,10 +2068,25 @@ namespace capture {
        if (surface == nullptr || !texture.valid()) {
          return;
        }
@@ -402,7 +141,7 @@ index a1bc313..05558fb 100644
        if (width <= 0 || height <= 0) {
          return;
        }
-@@ -2069,10 +2347,14 @@ namespace capture {
+@@ -2251,6 +2342,9 @@ namespace capture {
                .fill = AnnotationColor{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = 0.0F},
                .points = {point},
                .text = {},
@@ -412,12 +151,7 @@ index a1bc313..05558fb 100644
            }
        );
        m_textInstance = &inst;
-       m_textIndex = doc.annotations().size() - 1;
-+      beginTextInput(inst);
-       redrawActive(inst);
-       break;
-     }
-@@ -2269,8 +2551,12 @@ namespace capture {
+@@ -2461,6 +2555,9 @@ namespace capture {
      Instance& inst = *m_textInstance;
      AnnotationDocument& doc = documentFor(inst);
      Annotation* target = doc.active();
@@ -426,25 +160,49 @@ index a1bc313..05558fb 100644
 +    }
      const bool discard = target == nullptr || target->text.empty();
  
-+    endTextInput();
-     m_textIndex.reset();
-     m_textInstance = nullptr;
-     if (discard) {
-@@ -2294,6 +2580,7 @@ namespace capture {
-     }
-     Instance& inst = *m_textInstance;
-     AnnotationDocument& doc = documentFor(inst);
-+    endTextInput();
-     m_textIndex.reset();
-     m_textInstance = nullptr;
-     doc.discardInteraction();
-@@ -2319,6 +2606,25 @@ namespace capture {
-       return true;
+     clearTextInput();
+@@ -2556,19 +2653,28 @@ namespace capture {
+       return;
      }
  
++    // delete_surrounding_text lengths are BYTE counts (text-input-unstable-v3); an empty
++    // commit_string (a cancelled candidate) must not count as replacing the selection.
++    const bool deletesText = edit.hasDelete && edit.deleteBeforeLength > 0;
++    const bool commitsText = edit.hasCommitText && !edit.commitText.empty();
+     bool committedChanged = false;
+-    if (edit.hasDelete && edit.deleteBeforeLength != 0 && !target->text.empty()) {
+-      const std::size_t bytes = std::min<std::size_t>(edit.deleteBeforeLength, target->text.size());
+-      const std::size_t end = target->text.size() - bytes;
+-      while (target->text.size() > end) {
+-        popUtf8(target->text);
+-      }
++    // A live select-all is consumed by the next committed edit, mirroring handleTextKey.
++    if (target->textSelected && (commitsText || deletesText)) {
++      target->text.clear();
++      target->textSelected = false;
+       committedChanged = true;
+     }
+-    if (edit.hasCommitText && !edit.commitText.empty()) {
++    if (deletesText && !target->text.empty()) {
++      removeTrailingBytes(target->text, edit.deleteBeforeLength);
++      committedChanged = true;
++    }
++    if (commitsText) {
+       target->text += edit.commitText;
+       committedChanged = true;
+     }
++    if (committedChanged) {
++      clampTextAnchorToCanvas(*target, m_textInstance->canvasRect.height);
++    }
+     const std::string_view preedit = edit.hasPreedit ? std::string_view(edit.preeditText) : std::string_view{};
+     const std::int32_t preeditCursor =
+         preedit.empty() ? 0 : (edit.preeditCursorEnd >= 0 ? edit.preeditCursorEnd : edit.preeditCursorBegin);
+@@ -2624,21 +2730,49 @@ namespace capture {
+       cancelTextEdit();
+       return true;
+     }
 +    // Ctrl+C / Ctrl+S keep working while typing: commit the text first, then run the
-+    // global action. Without this the key is swallowed mid-edit, and its control
-+    // character can even leak into the string via applyTypedKey (garbled glyphs).
++    // global action. Without this the key is swallowed mid-edit.
 +    if (KeybindMatcher::matches(KeybindAction::Copy, event.sym, event.modifiers)) {
 +      commitTextEdit();
 +      requestExport(AnnotationExport::Copy);
@@ -455,146 +213,82 @@ index a1bc313..05558fb 100644
 +      requestExport(AnnotationExport::Save);
 +      return true;
 +    }
++    // Ctrl+A selects the whole text (editor-only state, highlighted behind the glyphs).
++    // Checked before the modifier guard below, which would otherwise swallow Ctrl.
++    if (isSelectAllKey(event)) {
++      Annotation* target = documentFor(*m_textInstance).active();
++      if (target == nullptr) {
++        cancelTextEdit();
++        return true;
++      }
++      target->textSelected = !target->text.empty();
++      refreshTextEdit(false);
++      syncTextInputState();
++      return true;
++    }
 +    // Modifier combos never type: keep control characters (Ctrl+C = 0x03, ...) out of
 +    // the text buffer.
 +    if ((event.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) != 0) {
 +      return true;
 +    }
-+
-     Instance& inst = *m_textInstance;
-     AnnotationDocument& doc = documentFor(inst);
-     Annotation* target = doc.active();
-@@ -2327,14 +2633,14 @@ namespace capture {
+ 
+-    Annotation* target = documentFor(*m_textInstance).active();
++    Instance& inst = *m_textInstance;
++    Annotation* target = documentFor(inst).active();
+     if (target == nullptr) {
+       cancelTextEdit();
        return true;
      }
  
 -    if (KeySymbol::isBackspace(event.sym)) {
 -      popUtf8(target->text);
--    } else if (event.utf32 != 0 && !event.preedit) {
+-    } else if (isPlainPrintableKey(event.utf32, event.modifiers, event.preedit)) {
 -      appendUtf8(target->text, event.utf32);
 -    } else {
-+    // Ctrl+A selects the whole text (editor-only state, highlighted behind the glyphs).
-+    if (isSelectAllKey(event)) {
-+      target->textSelected = !target->text.empty();
-+    } else if (!applyTypedKey(*target, event)) {
++    if (!applyTypedKey(*target, event)) {
        // Every other key is swallowed so shortcuts cannot fire mid-word.
        return true;
      }
 +    clampTextAnchorToCanvas(*target, inst.canvasRect.height);
-     doc.touch();
-     inst.renderedGeneration = doc.generation();
-     redrawActive(inst);
-@@ -2556,6 +2862,8 @@ namespace capture {
+     refreshTextEdit(true);
+     syncTextInputState();
+     return true;
+@@ -2885,6 +3019,8 @@ namespace capture {
      const std::size_t index = toolIndex(AnnotationTool::Text);
      target->width = m_tools.width[index];
      target->stroke = m_tools.color[index];
 +    // A larger font can push the wrapped block past the bottom edge; re-anchor it.
 +    clampTextAnchorToCanvas(*target, inst.canvasRect.height);
-     doc.touch();
-     inst.renderedGeneration = doc.generation();
-     redrawActive(inst);
+     refreshTextEdit(true);
+     syncTextInputState();
+   }
 diff --git a/src/capture/annotation_overlay.h b/src/capture/annotation_overlay.h
-index c717862..f2e15f7 100644
+index f63de47c4..29c3e8737 100644
 --- a/src/capture/annotation_overlay.h
 +++ b/src/capture/annotation_overlay.h
-@@ -3,6 +3,7 @@
- #include "capture/annotation_document.h"
- #include "capture/screenshot_backdrop.h"
- #include "capture/screenshot_image.h"
-+#include "ui/text_input_client.h"
- 
- #include <array>
- #include <cstdint>
-@@ -17,6 +18,7 @@
- class Flex;
- class Renderer;
- class RenderContext;
-+class TextInputService;
- class WaylandConnection;
- struct KeyboardEvent;
- struct PointerEvent;
-@@ -60,7 +62,7 @@ namespace capture {
-   [[nodiscard]] std::string_view annotationFillModeName(AnnotationFillMode mode) noexcept;
-   [[nodiscard]] std::optional<AnnotationFillMode> annotationFillModeFromName(std::string_view name) noexcept;
- 
--  class AnnotationOverlay {
-+  class AnnotationOverlay : public TextInputClient {
-   public:
-     using ExportCallback = std::function<void(ScreencopyImage image, AnnotationExport action)>;
-     using FreezeCallback = std::function<void()>;
-@@ -77,6 +79,10 @@ namespace capture {
-     ~AnnotationOverlay();
- 
-     void initialize(WaylandConnection& wayland, RenderContext* renderContext);
-+    // IME bridge: while the Text tool edits, the overlay registers itself as the
-+    // focused text-input client so fcitx5/ibus can compose (preedit) and commit
-+    // non-ASCII text, which raw wl_keyboard events can never deliver.
-+    void setTextInputService(TextInputService* service);
-     void setExportCallback(ExportCallback callback);
-     void setFreezeCallback(FreezeCallback callback);
-     void setCaptureRegionCallback(CaptureRegionCallback callback);
-@@ -101,6 +107,10 @@ namespace capture {
-     [[nodiscard]] bool cursorVisible() const noexcept;
-     void setCopyOnClose(bool copy) noexcept { m_copyOnClose = copy; }
+@@ -105,6 +105,10 @@ namespace capture {
+     void setCursorVisible(bool visible);
+     bool cursorVisible() const noexcept;
  
 +    // Typeface for annotation text (shell.font_family). Applied to the rasterizer, which is
-+    // what draws the Text tool — and the live IME pre-edit rendered with it.
++    // what draws the Text tool.
 +    void setTextFontFamily(const std::string& family);
 +
      void begin();
      void beginImage(ScreenshotImage image, wl_output* target);
      // Drops the surfaces so a screencopy frame cannot contain the overlay; documents survive.
-@@ -169,6 +179,18 @@ namespace capture {
-     [[nodiscard]] bool handleTextKey(const KeyboardEvent& event);
-     [[nodiscard]] bool handleToolKey(std::uint32_t sym);
- 
-+    // TextInputClient (IME) implementation: composes/commits text for the active
-+    // text annotation while fcitx5/ibus owns the keyboard.
-+    [[nodiscard]] TextInputState textInputState() const override;
-+    void textInputApplyEdit(const TextInputEdit& edit) override;
-+    void textInputResetPreedit() override;
-+    void textInputActivated(TextInputService& service) override;
-+    void textInputDeactivated(TextInputService& service) override;
-+
-+    void beginTextInput(Instance& instance);
-+    void endTextInput();
-+    [[nodiscard]] Annotation* activeTextAnnotation();
-+
-     void selectTool(AnnotationTool tool);
-     void setToolColor(AnnotationColor color);
-     void adjustToolWidth(double delta);
-@@ -223,6 +245,10 @@ namespace capture {
-     Instance* m_textInstance = nullptr;
-     std::optional<std::size_t> m_textIndex;
- 
-+    // IME state for the text tool (see TextInputClient overrides).
-+    TextInputService* m_textInputService = nullptr;
-+    std::string m_imePreedit;
-+
-     // Last surface-local pointer position, the anchor the toolbar drag works from.
-     double m_pointerX = 0.0;
-     double m_pointerY = 0.0;
 diff --git a/src/capture/annotation_raster.cpp b/src/capture/annotation_raster.cpp
-index 09bc2af..d706898 100644
+index 6a8ca0b51..c54cf6e23 100644
 --- a/src/capture/annotation_raster.cpp
 +++ b/src/capture/annotation_raster.cpp
-@@ -5,6 +5,7 @@
- #include <cmath>
- #include <cstring>
- #include <map>
-+#include <tuple>
- #include <numbers>
- #include <pango/pangocairo.h>
- #include <string>
-@@ -13,7 +14,14 @@
+@@ -16,7 +16,13 @@
  namespace capture {
    namespace {
  
 -    constexpr const char* kTextFontFamily = "Sans Bold";
 +    // Font family for annotation text. Mutable: the overlay pushes shell.font_family in via
-+    // setAnnotationTextFontFamily so annotations — and the IME pre-edit rendered together
-+    // with them — match the rest of the shell instead of a hardcoded face. The fallback
-+    // mirrors RenderContext's own default.
++    // setAnnotationTextFontFamily so annotations match the rest of the shell instead of a
++    // hardcoded face. The fallback mirrors RenderContext's own default.
 +    std::string& textFontFamily() {
 +      static std::string family = "sans-serif";
 +      return family;
@@ -602,16 +296,15 @@ index 09bc2af..d706898 100644
      constexpr double kHighlighterAlpha = 0.45;
      constexpr int kBlurCacheCapacity = 4;
      constexpr int kMaxBlurStep = 16;
-@@ -32,10 +40,16 @@ namespace capture {
-       double top = 0.0;  // relative to the anchor y (baseline), negative above it
+@@ -36,11 +42,15 @@ namespace capture {
        double width = 0.0;
        double height = 0.0;
-+      // Caret at the end of the text, in the same anchor-relative space as left/top. The
-+      // block box cannot stand in for it once the text wraps: its width is the longest
-+      // line and its height spans every line.
-+      double caretLeft = 0.0;
+       double caretX = 0.0; // strong cursor, relative to the anchor x
++      // Caret vertical geometry for the line the caret lands on; differs from top/height
++      // once the text wraps (the block box spans every line).
 +      double caretTop = 0.0;
 +      double caretHeight = 0.0;
+       bool rtl = false;
      };
  
      [[nodiscard]] PangoFontDescription* makeTextFont(double sizePx) {
@@ -620,102 +313,55 @@ index 09bc2af..d706898 100644
        pango_font_description_set_absolute_size(font, std::max(1.0, sizePx) * PANGO_SCALE);
        return font;
      }
-@@ -45,7 +59,20 @@ namespace capture {
+@@ -50,6 +60,10 @@ namespace capture {
        pango_layout_set_font_description(layout, font);
        pango_font_description_free(font);
        pango_layout_set_single_paragraph_mode(layout, TRUE);
--      pango_layout_set_text(layout, annotation.text.c_str(), -1);
 +      if (annotation.textWrapWidth > 0.0) {
 +        pango_layout_set_width(layout, static_cast<int>(annotation.textWrapWidth * PANGO_SCALE));
 +        pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
 +      }
-+      // Live IME pre-edit (see textPreedit in annotation_document.h) is appended verbatim
-+      // and laid out as ONE string with the committed text so wrapping, measurement and
-+      // the caret all agree.
-+      // Deliberately NO underline or other "uncommitted" styling: this matches how
-+      // noctalia's own text fields present the composing string (the launcher inserts it
-+      // into its value and renders it as ordinary glyphs). On a drawn canvas an underline
-+      // reads as annotation styling rather than as input state, and users expect the
-+      // pre-edit here to look like the one they already see in the launcher.
-+      const std::string composed = annotation.text + annotation.textPreedit;
-+      pango_layout_set_text(layout, composed.c_str(), -1);
+       pango_layout_set_text(layout, annotation.text.c_str(), -1);
      }
  
-     [[nodiscard]] TextMetrics measureTextUncached(const Annotation& annotation) {
-@@ -59,6 +86,9 @@ namespace capture {
-       pango_layout_get_pixel_size(layout, &layoutWidth, &layoutHeight);
-       const double baseline = static_cast<double>(pango_layout_get_baseline(layout)) / PANGO_SCALE;
- 
-+      PangoRectangle caretPos{};
-+      pango_layout_index_to_pos(layout, static_cast<int>(annotation.text.size()), &caretPos);
-+
-       g_object_unref(layout);
-       cairo_destroy(cr);
-       cairo_surface_destroy(surface);
-@@ -68,23 +98,45 @@ namespace capture {
-           .top = -baseline,
-           .width = static_cast<double>(layoutWidth),
+@@ -81,21 +95,33 @@ namespace capture {
+           .width = width,
            .height = static_cast<double>(layoutHeight),
-+          .caretLeft = static_cast<double>(caretPos.x) / PANGO_SCALE,
-+          .caretTop = (static_cast<double>(caretPos.y) / PANGO_SCALE) - baseline,
-+          .caretHeight = static_cast<double>(caretPos.height) / PANGO_SCALE,
+           .caretX = left + (static_cast<double>(strong.x) / PANGO_SCALE),
++          .caretTop = (static_cast<double>(strong.y) / PANGO_SCALE) - baseline,
++          .caretHeight = strong.height > 0 ? static_cast<double>(strong.height) / PANGO_SCALE
++                                           : static_cast<double>(layoutHeight),
+           .rtl = rtl,
        };
      }
  
 +    // Metrics memo, kept at namespace scope so a font-family change can drop the whole
 +    // cache — entries measured with the previous face are stale (see
 +    // setAnnotationTextFontFamily).
-+    using TextMetricsCache = std::map<std::tuple<std::string, double, double>, TextMetrics>;
++    using TextMetricsCache = std::map<std::tuple<std::string, double, double, std::size_t>, TextMetrics>;
 +    TextMetricsCache& textMetricsCache() {
 +      static TextMetricsCache cache;
 +      return cache;
 +    }
 +
-     [[nodiscard]] TextMetrics textMetrics(const Annotation& annotation) {
+     TextMetrics textMetrics(const Annotation& annotation, std::optional<std::size_t> cursor = std::nullopt) {
        // Pango measurement dominates hit testing and dirty-rect math during a text edit,
-       // so results are memoized per (content, font size).
--      static std::map<std::pair<std::string, double>, TextMetrics> cache;
--      const auto key = std::pair<std::string, double>(annotation.text, annotation.width);
--      const auto it = cache.find(key);
--      if (it != cache.end()) {
--        return it->second;
--      }
--      if (cache.size() > 512) {
--        cache.clear();
-+      // Pre-edit states are deliberately NOT memoized: they change on every keystroke of
-+      // an active composition, so keying on them would churn the 512-entry cap and evict
-+      // the committed-text entries the cache exists for. Measuring fresh for the few
-+      // frames a composition lasts is the cheap side of that trade.
-+      const bool cacheable = annotation.textPreedit.empty();
-+      TextMetricsCache& cache = textMetricsCache();
-+      const auto key =
-+          std::tuple<std::string, double, double>(annotation.text, annotation.width, annotation.textWrapWidth);
-+      if (cacheable) {
-+        const auto it = cache.find(key);
-+        if (it != cache.end()) {
-+          return it->second;
-+        }
-+        if (cache.size() > 512) {
-+          cache.clear();
-+        }
+-      // so results are memoized per content, font size, and caret position.
++      // so results are memoized per content, font size, wrap width, and caret position.
+       std::size_t offset = std::min(cursor.value_or(annotation.text.size()), annotation.text.size());
+       while (offset > 0
+              && offset < annotation.text.size()
+              && (static_cast<unsigned char>(annotation.text[offset]) & 0xC0U) == 0x80U) {
+         --offset;
        }
-       const TextMetrics metrics = measureTextUncached(annotation);
--      cache.emplace(key, metrics);
-+      if (cacheable) {
-+        cache.emplace(key, metrics);
-+      }
-       return metrics;
-     }
- 
-@@ -387,13 +439,26 @@ namespace capture {
-     }
- 
-     void renderText(cairo_t* cr, const Annotation& annotation) {
--      if (annotation.text.empty()) {
-+      // The pre-edit counts as content: composing into an otherwise empty annotation has
-+      // to be visible, otherwise the first pinyin only shows up after a character has
-+      // already been committed (this early return used to swallow it).
-+      if (annotation.text.empty() && annotation.textPreedit.empty()) {
+-      static std::map<std::tuple<std::string, double, std::size_t>, TextMetrics> cache;
+-      const auto key = std::tuple{annotation.text, annotation.width, offset};
++      TextMetricsCache& cache = textMetricsCache();
++      const auto key = std::tuple{annotation.text, annotation.width, annotation.textWrapWidth, offset};
+       const auto it = cache.find(key);
+       if (it != cache.end()) {
+         return it->second;
+@@ -411,9 +437,19 @@ namespace capture {
          return;
        }
        const TextMetrics metrics = textMetrics(annotation);
@@ -736,7 +382,7 @@ index 09bc2af..d706898 100644
        pango_cairo_show_layout(cr, layout);
        g_object_unref(layout);
      }
-@@ -494,6 +559,17 @@ namespace capture {
+@@ -513,6 +549,17 @@ namespace capture {
  
    } // namespace
  
@@ -754,31 +400,23 @@ index 09bc2af..d706898 100644
    AnnotationRect measureText(const Annotation& annotation) {
      if (annotation.points.empty()) {
        return AnnotationRect{};
-@@ -507,6 +583,19 @@ namespace capture {
+@@ -534,9 +581,9 @@ namespace capture {
+     const AnnotationPoint anchor = annotation.points.front();
+     return AnnotationRect{
+         .x = anchor.x + metrics.caretX - (metrics.rtl ? caretWidth : 0.0),
+-        .y = anchor.y + metrics.top,
++        .y = anchor.y + metrics.caretTop,
+         .width = caretWidth,
+-        .height = metrics.height,
++        .height = metrics.caretHeight,
      };
    }
  
-+  AnnotationRect measureTextCaret(const Annotation& annotation) {
-+    if (annotation.points.empty()) {
-+      return AnnotationRect{};
-+    }
-+    const TextMetrics metrics = textMetrics(annotation);
-+    return AnnotationRect{
-+        .x = annotation.points.front().x + metrics.caretLeft,
-+        .y = annotation.points.front().y + metrics.caretTop,
-+        .width = 1.0,
-+        .height = metrics.caretHeight,
-+    };
-+  }
-+
-   void renderAnnotation(cairo_t* cr, const Annotation& annotation, cairo_surface_t* background, double scale) {
-     if (annotation.points.empty()) {
-       return;
 diff --git a/src/capture/annotation_raster.h b/src/capture/annotation_raster.h
-index e965ea1..1130528 100644
+index d37ecebc4..bb09469ba 100644
 --- a/src/capture/annotation_raster.h
 +++ b/src/capture/annotation_raster.h
-@@ -7,10 +7,17 @@
+@@ -7,10 +7,16 @@
  #include <cstdint>
  #include <optional>
  #include <span>
@@ -789,80 +427,31 @@ index e965ea1..1130528 100644
  
 +  // Font family used for annotation text. Defaults to the generic sans-serif; the overlay
 +  // sets it from shell.font_family (AnnotationOverlay::setTextFontFamily) so annotation
-+  // text — including the live IME pre-edit drawn alongside it — matches the rest of the
-+  // shell instead of a hardcoded face.
++  // text matches the rest of the shell instead of a hardcoded face.
 +  void setAnnotationTextFontFamily(std::string family);
 +
    // Draws one annotation in canvas-logical coordinates; the caller has already applied
    // cairo_scale(scale, scale). `background` is the frozen or captured image as a cairo ARGB32
    // surface in device pixels at the same scale, or nullptr (live mode, where Blur draws nothing).
-@@ -24,6 +31,10 @@ namespace capture {
-   // annotation.points[0].y.
-   [[nodiscard]] AnnotationRect measureText(const Annotation& annotation);
- 
-+  // Caret box at the end of a Text annotation (same coordinate space as measureText).
-+  // Derived from the layout's last line, so it stays correct once the text wraps.
-+  [[nodiscard]] AnnotationRect measureTextCaret(const Annotation& annotation);
-+
-   // Frozen straight-alpha RGBA -> cairo ARGB32 (premultiplied, device pixels). Caller destroys.
-   [[nodiscard]] cairo_surface_t* frozenToCairo(const ScreencopyImage& image);
- 
 diff --git a/src/capture/screenshot_service.cpp b/src/capture/screenshot_service.cpp
-index f4148d0..7c3535a 100644
+index 7a3f700db..84d217e8f 100644
 --- a/src/capture/screenshot_service.cpp
 +++ b/src/capture/screenshot_service.cpp
-@@ -773,10 +773,10 @@ std::expected<ScreenshotIpcRequest, std::string> parseScreenshotIpcRequest(
- 
- ScreenshotService::ScreenshotService(
-     WaylandConnection& wayland, CompositorPlatform& platform, ConfigService& configService,
--    NotificationManager& notifications, ClipboardService* clipboard
-+    NotificationManager& notifications, ClipboardService* clipboard, TextInputService* textInputService
- )
-     : m_wayland(wayland), m_platform(platform), m_notifications(notifications), m_configService(configService),
--      m_clipboard(clipboard), m_capture(wayland), m_toplevelCapture(wayland) {}
-+      m_clipboard(clipboard), m_textInputService(textInputService), m_capture(wayland), m_toplevelCapture(wayland) {}
- 
- ScreenshotService::~ScreenshotService() = default;
- 
-@@ -1519,6 +1519,10 @@ void ScreenshotService::ensureAnnotationOverlay() {
+@@ -27,6 +27,7 @@
+ #include "render/core/image_decoder.h"
+ #include "render/core/image_resize.h"
+ #include "render/render_context.h"
++#include "render/text/system_font.h"
+ #include "shell/panel/panel_manager.h"
+ #include "shell/wayland/clipboard_service.h"
+ #include "shell/wayland/foreign_toplevels.h"
+@@ -1680,6 +1681,9 @@ void ScreenshotService::ensureAnnotationOverlay() {
      m_annotationOverlay = std::make_unique<capture::AnnotationOverlay>();
    }
    m_annotationOverlay->initialize(m_wayland, m_regionRenderContext);
-+  m_annotationOverlay->setTextInputService(m_textInputService);
 +  // Annotation text follows shell.font_family (default "sans-serif"), matching the rest of
-+  // the shell — including the live IME pre-edit, which is drawn into the same layout.
-+  m_annotationOverlay->setTextFontFamily(m_configService.config().shell.fontFamily);
++  // the shell.
++  m_annotationOverlay->setTextFontFamily(text::resolveFontFamily(m_configService.config().shell.fontFamily));
    m_annotationOverlay->setStateSetter([this](std::string_view key, std::string_view value) {
      persistAnnotationToolState(key, value);
    });
-diff --git a/src/capture/screenshot_service.h b/src/capture/screenshot_service.h
-index 41f3329..4c98831 100644
---- a/src/capture/screenshot_service.h
-+++ b/src/capture/screenshot_service.h
-@@ -21,6 +21,7 @@ class CompositorPlatform;
- class ConfigService;
- class IpcService;
- class NotificationManager;
-+class TextInputService;
- class RenderContext;
- class WaylandConnection;
- class SoundPlayer;
-@@ -60,7 +61,8 @@ public:
- 
-   ScreenshotService(
-       WaylandConnection& wayland, CompositorPlatform& platform, ConfigService& configService,
--      NotificationManager& notifications, ClipboardService* clipboard = nullptr
-+      NotificationManager& notifications, ClipboardService* clipboard = nullptr,
-+      TextInputService* textInputService = nullptr
-   );
-   ~ScreenshotService();
- 
-@@ -214,6 +216,8 @@ private:
-   NotificationManager& m_notifications;
-   ConfigService& m_configService;
-   ClipboardService* m_clipboard = nullptr;
-+  // Shared IME service, forwarded to the annotation overlay so composed text works.
-+  TextInputService* m_textInputService = nullptr;
-   ScreenshotCapture m_capture;
-   ToplevelThumbnailCapture m_toplevelCapture;
-   std::unique_ptr<capture::ScreenshotRegionOverlay> m_regionOverlay;

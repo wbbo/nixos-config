@@ -4,9 +4,12 @@
   nix = {
     settings = {
       experimental-features = [ "nix-command" "flakes" ];
-      # 教育网镜像优先,官方 cache 兜底
+      # 教育网镜像优先, 官方 cache 兜底。
+      # 2026-12-19 实测: mirrors.cernet.edu.cn/nix-channels/store 对新 nar 大量
+      # 404/302 到坏镜像, 只剩 cache.nixos.org 裸连 ~125KB/s (1.7GiB 要 3.5h);
+      # mirror.sjtu.edu.cn 同路径 ~8.5MB/s 且复用 cache.nixos.org 公钥/签名。
       substituters = [
-        "https://mirrors.cernet.edu.cn/nix-channels/store"
+        "https://mirror.sjtu.edu.cn/nix-channels/store"
         "https://cache.nixos.org/"
       ];
       trusted-public-keys = [

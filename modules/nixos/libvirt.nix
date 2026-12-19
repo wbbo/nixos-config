@@ -44,6 +44,13 @@
     };
   };
 
+  # 避开不安全包: nixpkgs 2026-12-16 给 cloud-hypervisor 53.1 标记了
+  # knownVulnerabilities (GHSA-v7p5-939x-236r), libvirtd 模块却无条件把
+  # cloud-hypervisor 塞进 virtchd.service 的 path → 评估直接报 insecure。
+  # 本机只用 QEMU 域 (win11), 不用 cloud-hypervisor; 清空 path 即可,
+  # 同时避免从闭包里拉入该包 (上游 master 已改为 availableOn 条件)。
+  systemd.services.virtchd.path = lib.mkForce [ ];
+
   # 按需启动 (socket 激活): libvirtd 不随开机启动 —— 客户端 (virt-manager /
   # virsh) 连接 /run/libvirt/libvirt-sock 时由 systemd 唤醒
   # (libvirtd.socket 由模块置于 sockets.target, 监听 socket 近零成本)。
