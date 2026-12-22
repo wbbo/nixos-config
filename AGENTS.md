@@ -326,8 +326,10 @@ home-manager-restart) 每次 switch 跨实例 restart 触发重跑,
 > 100MB，使用更长的 300s 内层超时与 20m unit 超时。
 > **切换保护**: `magpie-install.service` 带 `X-SwitchMethod=keep-old`，Home Manager
 > 的 sd-switch 切代际时不重启正在运行的 oneshot，避免长任务把 post-reload 拖过 120s
-> 超时（曾导致 `build.sh` 退出码 4）。`context-mode` 插件升级另设 24h 节流标记
-> （`~/.local/state/magpie/context-mode-update.stamp`），单次命令超时 30/60s。
+> 超时（曾导致 `build.sh` 退出码 4）。`context-mode` 的 npm CLI 与插件升级另设 24h
+> 节流标记（`~/.local/state/magpie/context-mode-update.stamp`），单次命令超时 30/60s；
+> Claude 插件升级前须先 `claude plugin marketplace update context-mode` 刷新 clone
+> （否则 `plugin update` 看到的仍是旧清单，停在旧版本不动）。
 > 代理:服务先探测本机 mihomo mix-port (`127.0.0.1:7890`, 1s 内放弃),通则导出
 > `https_proxy/http_proxy`（Magpie 同时传 `--proxy`）再下载——直连不可达的环境
 > (claude.ai/chatgpt.com/usemagpie.ai 被墙)也能装成功;无代理环境零影响。
@@ -340,7 +342,26 @@ home-manager-restart) 每次 switch 跨实例 restart 触发重跑,
 hook override。`magpie-hooks-project` / `magpie-hooks-watch` 只投影本机
 `~/.claude/settings.json` 与 `~/.codex/hooks.json`，过滤 Windows bili hook
 并去重，不修改共享的 `library.json`，因此不会影响其他设备。Codex 只保留
-RTK 的 PreToolUse hook；bili 在 Codex 侧通过 MCP 接入。
+RTK 的 PreToolUse hook；bili 在 Codex 侧通过 MCP 接入（模型流量另经 `openai_base_url`
+的 `/bili/` 前缀链，见下段）。
+
+**bili 共享代理（2026-12-22，对照 wbb@10.65.4.29）**：
+- `systemd.user.services.bili`（`modules/home/programs/magpie.nix` 的 `biliDaemon` 包装脚本）
+  常驻运行 `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1
+  --port 18787`（`Restart=always`），Claude Code 与 Codex 共用；`ConditionPathExists` 等
+  magpie-install 装好 bili 后才启动，`magpie-install` 末尾也会 `systemctl --user start bili.service`。
+  启动前若 18787 被会话级代理（claude native hook 按会话派生的 armed 实例）占用，包装脚本
+  先轮询 `/__bili/health` 等其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量。
+- `claude-settings` 的 env 写 `BILI_NATIVE_ATTACH_POLICY=global-fallback`：让 SessionStart
+  的 `claude-native-bootstrap` hook 附着到常驻守护（unarmed user-zone 守护在默认 own-lane 下
+  不被 lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的 `native.attachExternal`
+  （attach-only，守护缺失时 `ANTHROPIC_BASE_URL` 指着的 18787 会直接不可用），也不改随 S3
+  同步的 `~/.config/billion-context/billion-context.json`。
+- Codex 也走 bili：`hookProjector` 的 `normalize_codex_config()` 在 bili 已安装时把
+  `openai_base_url` 与 `[model_providers.magpie].base_url` 的 `http://127.0.0.1:3425/...`
+  幂等改写为 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（`hookWatch` 监听
+  `~/.codex/config.toml`，`magpie codex` 重写回直连后自动收敛），使 Codex 流量也经过
+  billion-context 的窗口对齐/上下文压缩。
 
 **Magpie 双向同步边界（2026-12-19）**：S3 同步保持双向（`sync.json` 有 `agents: true`，
 无 `followServer`，网关每 3 分钟自动同步）。本机后台脚本只读写**本机**文件：

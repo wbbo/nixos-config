@@ -303,6 +303,50 @@ def normalize_codex_config() -> None:
         print(f"警告: 跳过 Codex config.toml 投影({exc})", file=sys.stderr)
         return
     changed = False
+
+    # Codex 走 bili 代理链（对照 wbb@10.65.4.29）：把 Magpie 直连地址
+    # （http://127.0.0.1:3425/...）改写为 bili 的 /bili/ 前缀链，让 Codex 流量
+    # 同样经过 billion-context 的窗口对齐/上下文压缩。仅当 bili 已安装时改写；
+    # `magpie codex` 重写回直连后由 hookWatch 再次收敛（幂等）。
+    bili_dist = (
+        HOME / ".local" / "lib" / "node_modules" / "billion-context" / "dist" / "index.js"
+    )
+    bili_prefix = "http://127.0.0.1:18787/bili/"
+    magpie_origins = ("http://127.0.0.1:3425", "http://localhost:3425")
+
+    def unwrap_str(value):
+        if value is None:
+            return None
+        if hasattr(value, "unwrap"):
+            value = value.unwrap()
+        return value if isinstance(value, str) else None
+
+    def bili_wrap_url(value):
+        if not isinstance(value, str):
+            return None
+        if value.startswith(bili_prefix) or value.startswith(
+            "http://localhost:18787/bili/"
+        ):
+            return None
+        for origin in magpie_origins:
+            if value == origin or value.startswith(origin + "/"):
+                return bili_prefix + value
+        return None
+
+    if bili_dist.exists():
+        wrapped = bili_wrap_url(unwrap_str(doc.get("openai_base_url")))
+        if wrapped is not None:
+            doc["openai_base_url"] = wrapped
+            changed = True
+        providers = doc.get("model_providers")
+        if isinstance(providers, dict):
+            magpie = providers.get("magpie")
+            if isinstance(magpie, dict):
+                wrapped = bili_wrap_url(unwrap_str(magpie.get("base_url")))
+                if wrapped is not None:
+                    magpie["base_url"] = wrapped
+                    changed = True
+
     hooks = doc.get("hooks")
     hook_events = set()
     try:
@@ -437,6 +481,26 @@ PY
       done
   '';
 
+  # billion-context 共享代理（对照 wbb@10.65.4.29 的 bili.service）：Claude Code 与
+  # Codex 共用一个常驻实例，而不是由 claude-native-bootstrap hook 按会话派生
+  # 会话级代理。bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix
+  # store），故由 ConditionPathExists 等安装后再启动。若 18787 正被会话级代理
+  # 占用（本会话启动时 hook 派生的 armed 实例），先等它随会话退出再接管 ——
+  # 不能杀它，否则会断掉活跃会话的模型流量；bili start 端口忙会直接失败。
+  biliDaemon = pkgs.writeShellScript "bili-shared-daemon" ''
+    set -o pipefail
+    BILI_ENTRY="$HOME/.local/lib/node_modules/billion-context/dist/index.js"
+    busy=0
+    while ${pkgs.curl}/bin/curl -fsS --max-time 1 http://127.0.0.1:18787/__bili/health >/dev/null 2>&1; do
+      if [ "$busy" = 0 ]; then
+        echo "bili: 18787 held by another instance (e.g. session-owned proxy); waiting for it to exit"
+        busy=1
+      fi
+      sleep 5
+    done
+    exec ${pkgs.nodejs}/bin/node "$BILI_ENTRY" start --host 127.0.0.1 --port 18787
+  '';
+
 in
 {
   # Codex 沙箱依赖 bubblewrap；RTK 需要 ≥0.50 才能支持 Codex hook，而 nixpkgs
@@ -507,6 +571,11 @@ in
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
           BILI_CLAUDE_UPSTREAM: "http://127.0.0.1:3425",
+          # 附着到常驻 bili.service 共享代理（对照 wbb@10.65.4.29）：user-zone 手动
+          # 守护（unarmed）默认 own-lane 不给 lane hook 搭车，global-fallback 允许
+          # 全局附着；没有守护时仍回退自行派生（远端 attachExternal 是 attach-only，
+          # 服务缺失时 ANTHROPIC_BASE_URL 指着的 18787 会直接不可用）。
+          BILI_NATIVE_ATTACH_POLICY: "global-fallback",
           CLAUDE_CODE_SUBAGENT_EFFORT: "max",
           CLAUDE_CODE_ATTRIBUTION_HEADER: "0",
           CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1",
@@ -934,8 +1003,18 @@ PY
         # 再逐文件同步。Claude Code / Codex 插件走各自的 plugin 命令；Codex 侧
         # 还需 `context-mode setup --yes --agents codex` 写 [hooks.state] 信任表
         # （否则 SessionStart hook 为 untrusted 不执行）。全部幂等。
+        # npm CLI 与插件升级走网络且可能很慢，改为每天最多检查一次；缺失时仍立即
+        # 安装。否则每 30 分钟的补装会把 timer 触发的 oneshot 拖到 2 分钟以上，
+        # 在 rebuild 的 sd-switch 阶段造成超时。
+        CTX_UPDATE_STAMP="$HOME/.local/state/magpie/context-mode-update.stamp"
+        mkdir -p "$(dirname "$CTX_UPDATE_STAMP")"
+        CTX_UPDATE_DUE=1
+        if [ -f "$CTX_UPDATE_STAMP" ] \
+          && [ -n "$(find "$CTX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
+          CTX_UPDATE_DUE=0
+        fi
         CTX_CLI="$HOME/.local/node_modules/context-mode/cli.mjs"
-        if [ ! -f "$CTX_CLI" ]; then
+        if [ ! -f "$CTX_CLI" ] || [ "$CTX_UPDATE_DUE" = 1 ]; then
           for i in 1 2 3; do
             if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
               export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
@@ -943,7 +1022,7 @@ PY
             fi
             [ "$i" = 3 ] || sleep 2
           done
-          echo "==> 安装 context-mode（npm，经代理）"
+          echo "==> 安装/更新 context-mode（npm，经代理）"
           CTX_TMP="$(mktemp -d)"
           if (cd /tmp && ${pkgs.coreutils}/bin/timeout 300 ${pkgs.nodejs}/bin/npm install --prefix "$CTX_TMP" context-mode@latest) \
             && [ -f "$CTX_TMP/node_modules/context-mode/cli.mjs" ]; then
@@ -951,29 +1030,22 @@ PY
             cp -a "$CTX_TMP/node_modules/context-mode/." "$HOME/.local/node_modules/context-mode/"
           else
             echo "警告: context-mode 安装失败，稍后自动重试（journalctl --user -u magpie-install）"
-            FAIL=1
+            [ -f "$CTX_CLI" ] || FAIL=1
           fi
           rm -rf "$CTX_TMP"
         fi
         if [ -f "$CTX_CLI" ]; then
           chmod +x "$CTX_CLI"
           ln -sfn "$CTX_CLI" "$HOME/.local/bin/context-mode"
-          # 插件升级走网络且可能很慢，改为每天最多检查一次；缺插件时仍立即安装。
-          # 否则每 30 分钟的补装会把 timer 触发的 oneshot 拖到 2 分钟以上，
-          # 在 rebuild 的 sd-switch 阶段造成超时。
-          CTX_UPDATE_STAMP="$HOME/.local/state/magpie/context-mode-update.stamp"
-          mkdir -p "$(dirname "$CTX_UPDATE_STAMP")"
-          CTX_UPDATE_DUE=1
-          if [ -f "$CTX_UPDATE_STAMP" ] \
-            && [ -n "$(find "$CTX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
-            CTX_UPDATE_DUE=0
-          fi
-          # Claude Code 插件（官方 plugin 命令，scope user；已装则升级）
+          # Claude Code 插件（官方 plugin 命令，scope user；已装则升级）。
+          # 必须先 `plugin marketplace update` 刷新 clone，否则 `plugin update`
+          # 看到的仍是旧清单（实测停在 2.2.22 不动）。
           if [ -x "$HOME/.local/bin/claude" ]; then
             if ! "$HOME/.local/bin/claude" plugin list 2>/dev/null | grep -q 'context-mode@context-mode'; then
               ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/claude" plugin marketplace add mksglu/context-mode >/dev/null 2>&1 || true
               ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/claude" plugin install context-mode@context-mode >/dev/null 2>&1 || true
             elif [ "$CTX_UPDATE_DUE" = 1 ]; then
+              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/claude" plugin marketplace update context-mode >/dev/null 2>&1 || true
               ${pkgs.coreutils}/bin/timeout 30 "$HOME/.local/bin/claude" plugin update context-mode@context-mode >/dev/null 2>&1 || true
             fi
           fi
@@ -1038,9 +1110,10 @@ PY
           fi
         fi
 
-        # 首次启动时 magpie.service 因二进制尚不存在而被 ConditionPathExists
-        # 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
+        # 首次启动时 magpie.service / bili.service 因二进制尚不存在而被
+        # ConditionPathExists 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
         systemctl --user start magpie.service --no-block || true
+        systemctl --user start bili.service --no-block || true
         # 只投影本机 Claude 设置；共享 providers/settings/library 由 S3 双向同步，
         # 不再由 timer 自动覆盖。
         if [ -x "$HOME/.local/bin/magpie" ]; then
@@ -1089,6 +1162,23 @@ PY
       ExecStart = hookWatch;
       Restart = "on-failure";
       RestartSec = "5s";
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  systemd.user.services.bili = {
+    Unit = {
+      Description = "billion-context proxy shared by Claude Code and Codex";
+      After = [ "network.target" ];
+      ConditionPathExists = "%h/.local/lib/node_modules/billion-context/dist/index.js";
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = biliDaemon;
+      Restart = "always";
+      RestartSec = 3;
+      KillSignal = "SIGTERM";
+      TimeoutStopSec = 20;
     };
     Install.WantedBy = [ "default.target" ];
   };
