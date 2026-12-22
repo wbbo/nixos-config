@@ -126,6 +126,10 @@ high 档重角色别超过 2~3 个并发。
 | DeepSeek-Flash | `group/deepseek-flash[1m]` | `modelPicker.options` 第 1 行 |
 | z.ai | `group/z.ai[1m]` | `modelPicker.options` 第 2 行 |
 
+两组的构成：`group/deepseek-flash` = `inone-qoder-deepseek/qoder-team/dfmodel` →
+`inone-deepseek-deepseek/deepseek-flash` → `deepseek/deepseek-flash`（`routing=free-cheap`）；
+`group/z.ai` = `zai/glm-5.3-flash`、`zai/glm-5.4`。
+
 四个 `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` 槽位与 `ANTHROPIC_SMALL_FAST_MODEL`
 均指向 `group/deepseek-flash[1m]`，`ANTHROPIC_DEFAULT_FABLE_MODEL` 显式删除。
 不再为档位建单模型专用组（`deepseek-flash-qoder/-official/-inone`、`glm-5.3-flash`、
@@ -178,3 +182,60 @@ high 档重角色别超过 2~3 个并发。
   为准；让 teammate 明确写 summary。
 - **team 目录残留**：崩溃的 adapter 可能留下 `config.lock` / `diagnostics/`；无
   `config.json` 时不能复用，删掉重建。
+
+## 九、状态行与终端标题
+
+### 状态行（agent-statusbar skill）
+
+  `node ~/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js`
+  （`refreshInterval: 5`）。本地段（目录 / git 分支 / 模型+等级 / 上下文进度条+窗口 /
+  cache 命中率 / 花费+耗时）来自 stdin JSON，`magpie statusline` 的实际路由模型并入模型段
+  （`→ team/model`）、账号额度附在行尾；脚本在 Magpie 缺失/超时/网关未运行时静默降级为本地段。
+- Codex：`codex-settings` 钩子用内置 `[tui].status_line`（6 项：`current-dir`、`git-branch`、
+  `model-with-reasoning`、`context-used`、`used-tokens`、`estimated-thread-cost`）。
+  0.178/0.179 中自定义 `tui.status_line_provider` 与内置 `status_line` 互斥（选中 provider 后
+  内置字段不渲染），钩子清理 `tui.status_line_provider`、`mcp_servers.quota_line`、
+  `features.tui_extensions_statusline`；`status_line` 不含依赖 ChatGPT 登录的
+  `five-hour-limit` / `weekly-limit`。
+  单个 `magpie-skills` 路由（`~/.config/magpie/skill-router/<hash>`，hash 随 skill 内容变化），
+  S3 同步有权覆盖本地 Library（`magpie s3 preview` 可预览）——改 skill 后注意同步方向。
+- 验证：喂 stdin JSON 给 `statusline.js` / `statusline-both.js`，空对象与非法 JSON 均须返回一行
+  且 `rc=0`（不得以 ` | ` 开头），`used_percentage:150` 钳制 100%，`prompt_cache.warm:false`
+  显示 `cache:cold`。
+
+
+Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0/2 标题 > 进程名 > 终端`，
+`/goal` 会话、AI 标题生成失败或恢复仅带 derived 名（如 `aisam-66`）的旧会话只会发
+且无标题）、`UserPromptSubmit`（`/goal` 或已有 assistant 但无标题）时输出
+`hookSpecificOutput.sessionTitle` = 会话元数据里的 `name`（缺失回退 `cwd` 名），自动写入
+
+## 十、bili 共享代理（2026-12-22，对照 wbb@10.65.4.29）
+
+- `systemd.user.services.bili`（`modules/home/programs/magpie.nix` 的 `biliDaemon` 包装脚本）
+  常驻 `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1
+  `magpie-install` 装好 bili 后才启动，`magpie-install` 末尾也会
+  派生的 armed 实例）占用，包装脚本轮询 `/__bili/health` 等其随会话退出再接管 —— **不能杀**，
+  否则会断活跃会话的模型流量。
+  lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的 `native.attachExternal`
+  （attach-only，守护缺失时 `ANTHROPIC_BASE_URL` 固定的 18787 会直接不可用），也不改随 S3
+  同步的 `~/.config/billion-context/billion-context.json`。
+- Codex 也走 bili：`hookProjector` 的 `normalize_codex_config()` 在 bili 已安装时把
+  `openai_base_url` 与 `[model_providers.magpie].base_url` 的 `http://127.0.0.1:3425/...`
+  幂等改写为 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（`hookWatch` 监听
+  `~/.codex/config.toml`，`magpie codex` 重写回直连后自动收敛），使 Codex 流量也经
+  billion-context 的窗口对齐/上下文压缩（bili 日志出现 `[codex-responses-ws]`、
+  `[codex] effective window clamped`）。
+
+## 十一、同步与投影边界（2026-12-19）
+
+- S3 同步保持双向（`sync.json` 有 `agents: true`、无 `followServer`，网关每 3 分钟自动同步）。
+  `providers.json` / `settings.json` / `library.json`；两分组与 `/model` 菜单为一次性手动收敛。
+- `biliSync` 已删除：`~/.config/billion-context/billion-context.json` 属于 Magpie Library，
+  agent 配置。
+- MCP 跨平台差异用 `magpie library mcp here <name> <command...>` 固定在本机 `command/args`
+  （与 `shared` 分开存储，S3 对比后者，不会覆盖其他设备）；**不要**用
+  `magpie library mcp set <name> env=...` 改共享 env。`magpie-install` 仅在 `command/args`
+  （`~/.local/bin/mcp-atlassian-local`，`home.file` 软链到 `atlassianMcp`；链接未建时回退
+  构建产物路径）。
+- `library rtk on codex` 仅在 Codex 缺 RTK hook 时调用，避免把共享 Library 的 Windows bili
+  `magpie s3 preview` 仍显示 `settings: the same on both`）。

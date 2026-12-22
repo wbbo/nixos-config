@@ -509,6 +509,7 @@ in
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
       | .statusLine = {
           type: "command",
+          command: ("node " + $home + "/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js"),
           refreshInterval: 5
         }
       | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL) else . end
