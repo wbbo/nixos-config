@@ -19,7 +19,15 @@ proxy-groups:
   # XHTTP_REALITY 在 Linux 上实测吞吐偏低，仅从自动选优中排除；GAME 仍可手动选择。
   - {name: PROXY, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|限国外使用|港|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, tolerance: 75, lazy: false, include-all: true}
   # AI: OpenAI/Claude 等拒绝香港出口，单独排除港澳节点，避免 chatgpt.com 403。
-  - {name: AI, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  # 每个厂商独立成组，用该厂商自己的 API 作 url-test 检测 (mihomo 发 HEAD，
+  # 状态码为 HEAD 实测值)，避免一个服务可用、另一个被地区封锁时误选节点。
+  - {name: AI-OPENAI, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "https://api.openai.com/v1/models", expected-status: 401, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  - {name: AI-CLAUDE, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "https://api.anthropic.com/v1/models", expected-status: 405, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  - {name: AI-GEMINI, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "https://generativelanguage.googleapis.com/", expected-status: 404, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  - {name: AI-COPILOT, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "https://copilot.microsoft.com/robots.txt", expected-status: 200, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  - {name: AI-GROK, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "https://api.x.ai/v1/models", expected-status: 401, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  - {name: AI-CODE, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "https://api2.cursor.sh/health", expected-status: 200, interval: 120, timeout: 5000, lazy: false, include-all: true}
+  - {name: AI-OTHER, exclude-filter: "(?i)^(.*(?:🏷|邀请|加入|🇭🇰|🇲🇴|香港|澳门|澳門|Hong Kong|Macau|距离下次重置|一元\\.com|yiyuanjichang\\.com|20倍|流量|套餐|剩余|到期|重置|官网|XHTTP_REALITY)).*", type: url-test, url: "https://api.mistral.ai/v1/models", expected-status: 401, interval: 120, timeout: 5000, lazy: false, include-all: true}
   # GAME: 游戏进程走自建日/美节点（与 provider 订阅节点名保持一致）。
   - {name: GAME, filter: "(?i)(VISION_REALITY|XHTTP_REALITY|SNI_XHTTP_CDN)", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, lazy: false, include-all: true}
 rules:
@@ -91,56 +99,56 @@ rules:
   - DOMAIN,api.ejiasu.net,DIRECT
   # =============== AI 服务（排除港澳节点）=======================
   # 必须早于 microsoft(DIRECT) 与 google(PROXY) 关键词。
-  - DOMAIN-SUFFIX,chatgpt.com,AI
-  - DOMAIN-SUFFIX,chatgpt.livekit.cloud,AI
-  - DOMAIN-SUFFIX,openai.com,AI
-  - DOMAIN-SUFFIX,oaistatic.com,AI
-  - DOMAIN-SUFFIX,oaiusercontent.com,AI
-  - DOMAIN-SUFFIX,sora.com,AI
-  - DOMAIN-SUFFIX,anthropic.com,AI
-  - DOMAIN-SUFFIX,claude.ai,AI
-  - DOMAIN-SUFFIX,claude.com,AI
-  - DOMAIN-SUFFIX,claudeusercontent.com,AI
-  - DOMAIN-SUFFIX,gemini.google.com,AI
-  - DOMAIN-SUFFIX,gemini.google,AI
-  - DOMAIN-SUFFIX,aistudio.google.com,AI
-  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,AI
-  - DOMAIN-SUFFIX,alkalimakersuite-pa.googleapis.com,AI
-  - DOMAIN-SUFFIX,deepmind.google,AI
-  - DOMAIN-SUFFIX,deepmind.com,AI
-  - DOMAIN-SUFFIX,notebooklm.google.com,AI
-  - DOMAIN-SUFFIX,notebooklm.google,AI
-  - DOMAIN-SUFFIX,bard.google.com,AI
-  - DOMAIN-SUFFIX,labs.google,AI
-  - DOMAIN-SUFFIX,copilot.microsoft.com,AI
-  - DOMAIN-SUFFIX,copilot.cloud.microsoft,AI
-  - DOMAIN-SUFFIX,sydney.bing.com,AI
-  - DOMAIN-SUFFIX,edgeservices.bing.com,AI
-  - DOMAIN-SUFFIX,x.ai,AI
-  - DOMAIN-SUFFIX,api.x.ai,AI
-  - DOMAIN-SUFFIX,grok.com,AI
-  - DOMAIN-SUFFIX,perplexity.ai,AI
-  - DOMAIN-SUFFIX,mistral.ai,AI
-  - DOMAIN-SUFFIX,huggingface.co,AI
-  - DOMAIN-SUFFIX,hf.co,AI
-  - DOMAIN-SUFFIX,cohere.ai,AI
-  - DOMAIN-SUFFIX,cohere.com,AI
-  - DOMAIN-SUFFIX,groq.com,AI
-  - DOMAIN-SUFFIX,together.ai,AI
-  - DOMAIN-SUFFIX,together.xyz,AI
-  - DOMAIN-SUFFIX,openrouter.ai,AI
-  - DOMAIN-SUFFIX,replicate.com,AI
-  - DOMAIN-SUFFIX,fal.ai,AI
-  - DOMAIN-SUFFIX,elevenlabs.io,AI
-  - DOMAIN-SUFFIX,suno.com,AI
-  - DOMAIN-SUFFIX,runwayml.com,AI
-  - DOMAIN-SUFFIX,lumalabs.ai,AI
-  - DOMAIN-SUFFIX,cursor.com,AI
-  - DOMAIN-SUFFIX,api2.cursor.sh,AI
-  - DOMAIN-SUFFIX,codeium.com,AI
-  - DOMAIN-SUFFIX,tabnine.com,AI
-  - DOMAIN-SUFFIX,api.githubcopilot.com,AI
-  - DOMAIN-SUFFIX,githubcopilot.com,AI
+  - DOMAIN-SUFFIX,chatgpt.com,AI-OPENAI
+  - DOMAIN-SUFFIX,chatgpt.livekit.cloud,AI-OPENAI
+  - DOMAIN-SUFFIX,openai.com,AI-OPENAI
+  - DOMAIN-SUFFIX,oaistatic.com,AI-OPENAI
+  - DOMAIN-SUFFIX,oaiusercontent.com,AI-OPENAI
+  - DOMAIN-SUFFIX,sora.com,AI-OPENAI
+  - DOMAIN-SUFFIX,anthropic.com,AI-CLAUDE
+  - DOMAIN-SUFFIX,claude.ai,AI-CLAUDE
+  - DOMAIN-SUFFIX,claude.com,AI-CLAUDE
+  - DOMAIN-SUFFIX,claudeusercontent.com,AI-CLAUDE
+  - DOMAIN-SUFFIX,gemini.google.com,AI-GEMINI
+  - DOMAIN-SUFFIX,gemini.google,AI-GEMINI
+  - DOMAIN-SUFFIX,aistudio.google.com,AI-GEMINI
+  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,AI-GEMINI
+  - DOMAIN-SUFFIX,alkalimakersuite-pa.googleapis.com,AI-GEMINI
+  - DOMAIN-SUFFIX,deepmind.google,AI-GEMINI
+  - DOMAIN-SUFFIX,deepmind.com,AI-GEMINI
+  - DOMAIN-SUFFIX,notebooklm.google.com,AI-GEMINI
+  - DOMAIN-SUFFIX,notebooklm.google,AI-GEMINI
+  - DOMAIN-SUFFIX,bard.google.com,AI-GEMINI
+  - DOMAIN-SUFFIX,labs.google,AI-GEMINI
+  - DOMAIN-SUFFIX,copilot.microsoft.com,AI-COPILOT
+  - DOMAIN-SUFFIX,copilot.cloud.microsoft,AI-COPILOT
+  - DOMAIN-SUFFIX,sydney.bing.com,AI-COPILOT
+  - DOMAIN-SUFFIX,edgeservices.bing.com,AI-COPILOT
+  - DOMAIN-SUFFIX,x.ai,AI-GROK
+  - DOMAIN-SUFFIX,api.x.ai,AI-GROK
+  - DOMAIN-SUFFIX,grok.com,AI-GROK
+  - DOMAIN-SUFFIX,perplexity.ai,AI-OTHER
+  - DOMAIN-SUFFIX,mistral.ai,AI-OTHER
+  - DOMAIN-SUFFIX,huggingface.co,AI-OTHER
+  - DOMAIN-SUFFIX,hf.co,AI-OTHER
+  - DOMAIN-SUFFIX,cohere.ai,AI-OTHER
+  - DOMAIN-SUFFIX,cohere.com,AI-OTHER
+  - DOMAIN-SUFFIX,groq.com,AI-OTHER
+  - DOMAIN-SUFFIX,together.ai,AI-OTHER
+  - DOMAIN-SUFFIX,together.xyz,AI-OTHER
+  - DOMAIN-SUFFIX,openrouter.ai,AI-OTHER
+  - DOMAIN-SUFFIX,replicate.com,AI-OTHER
+  - DOMAIN-SUFFIX,fal.ai,AI-OTHER
+  - DOMAIN-SUFFIX,elevenlabs.io,AI-OTHER
+  - DOMAIN-SUFFIX,suno.com,AI-OTHER
+  - DOMAIN-SUFFIX,runwayml.com,AI-OTHER
+  - DOMAIN-SUFFIX,lumalabs.ai,AI-OTHER
+  - DOMAIN-SUFFIX,cursor.com,AI-CODE
+  - DOMAIN-SUFFIX,api2.cursor.sh,AI-CODE
+  - DOMAIN-SUFFIX,codeium.com,AI-CODE
+  - DOMAIN-SUFFIX,tabnine.com,AI-CODE
+  - DOMAIN-SUFFIX,api.githubcopilot.com,AI-CODE
+  - DOMAIN-SUFFIX,githubcopilot.com,AI-CODE
   - DOMAIN-KEYWORD,microsoft,DIRECT
   # ===============         google        ========================
   - DOMAIN-KEYWORD,google,PROXY
