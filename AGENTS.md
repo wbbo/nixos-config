@@ -306,8 +306,15 @@ NIX_CONFIG='netrc-file = /dev/null' nix flake update noctalia   # 临时匿名, 
 补装 Claude/Codex，后者沿用 Magpie 内部登录集成调用的官方安装脚本) /
 `claude-onboard.service`（创建或合并 `~/.claude.json`，补上初次引导完成标记）/
 `nvm-install.service` 分别负责补装与初始化。Magpie 网关由
-`magpie.service` (`ExecStart=%h/.local/bin/magpie serve`) 声明式托管；不使用
-`magpie daemon install`，避免它写入的实体 unit 与 Home Manager 管理的文件冲突。
+`magpie.service` (`ExecStart=%h/.local/bin/magpie serve --web=127.0.0.1:3430`,
+`EnvironmentFile=%h/.config/magpie/web.env`) 声明式托管；不使用
+`magpie daemon install` / `magpie daemon web on`，避免它写入的实体 unit
+覆盖 Home Manager 管理的文件。Magpie Web 与网关同进程，只监听回环
+`127.0.0.1:3430`；长期登录 key 首次由 `magpie-web-key` activation 生成到
+`~/.config/magpie/web.env`（0600，不入 Nix store，重建/重启不变）。从其他电脑访问
+用 SSH 隧道：`ssh -L 3430:127.0.0.1:3430 wbb@10.65.4.83`，再打开启动日志中的
+`http://127.0.0.1:3430/?k=...`（`journalctl --user -u magpie.service`；若
+`magpie daemon web` 不识别 HM unit，就以日志为准）。
 linger 常驻的
 user manager 开机即拉起, **无需登录**; NixOS 激活 (home-manager.nix 的
 home-manager-restart) 每次 switch 跨实例 restart 触发重跑,

@@ -17,4 +17,12 @@
   # CUDA 12.x 可用 (CUDA 13 已移除 sm_50, 将来 nixpkgs 默认切 13 需钉 cuda_12_x)。
   # hardware.nvidia.package = config.boot.kernelPackages.nvidiaPackages.legacy_580;
   # hardware.nvidia.open = lib.mkForce false;
+
+  # 本机运行期补丁入口: 补丁脚本与特殊代理配置放在仓库外 (/persist/local),
+  # 避免把机器专属规则提交到 nixos-config。
+  system.activationScripts.mihomo-local = lib.stringAfter [ "mihomo-config" ] ''
+    if [ -x /persist/local/bin/mihomo-local-patch ]; then
+      /persist/local/bin/mihomo-local-patch
+    fi
+  '';
 }

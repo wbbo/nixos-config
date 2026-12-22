@@ -618,6 +618,18 @@ in
   home.activation.claude-anyteam-compat = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     ${anyteamCompat} || true
   '';
+  # Magpie Web（与网关同进程）的长期登录 key。不把 key 写进 Nix store：
+  # 首次激活生成 0600 的 ~/.config/magpie/web.env，之后保持稳定。
+  home.activation.magpie-web-key = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    set -e
+    KEY_FILE="$HOME/.config/magpie/web.env"
+    mkdir -p "$(dirname "$KEY_FILE")"
+    if ! grep -qE '^MAGPIE_WEB_KEY=[A-Za-z0-9._~-]{16,}$' "$KEY_FILE" 2>/dev/null; then
+      umask 077
+      printf 'MAGPIE_WEB_KEY=%s\n' "$(${pkgs.openssl}/bin/openssl rand -hex 16)" > "$KEY_FILE"
+    fi
+    chmod 600 "$KEY_FILE"
+  '';
 
   # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
   # model_catalog_json、openai_base_url、model_providers、mcp_servers 和
@@ -1216,7 +1228,10 @@ PY
     };
     Service = {
       Type = "simple";
-      ExecStart = "%h/.local/bin/magpie serve";
+      # --web 在同一进程里提供 Magpie Web（只监听回环）；key 由 magpie-web-key
+      # activation 生成到 ~/.config/magpie/web.env，重启/重建后保持不变。
+      ExecStart = "%h/.local/bin/magpie serve --web=127.0.0.1:3430";
+      EnvironmentFile = "%h/.config/magpie/web.env";
       # 不设 DISABLE_AUTOUPDATER: 该变量会把 magpie 钉在安装时的版本（"magpie keeps
       # it at the newest release while it runs (DISABLE_AUTOUPDATER=1 holds it)"）。
       # 现在允许自更新: settings.json 的 updateEvery=360（6h）决定检查频率，
