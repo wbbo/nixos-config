@@ -1110,6 +1110,32 @@ PY
           fi
         fi
 
+        # magpie 自更新兜底: 服务单元不再用 DISABLE_AUTOUPDATER 钉版本，网关自身会
+        # 轮询新版；这里每天最多主动确认一次（timer 每 30 分钟触发，用戳文件节流）。
+        # `magpie update` 把新版装到 ~/.local/bin 并让网关在 in-flight 请求结束后重启，
+        # 不会 --force 打断进行中的会话。
+        UPD_STAMP="$HOME/.local/state/magpie/self-update.stamp"
+        mkdir -p "$(dirname "$UPD_STAMP")"
+        UPD_LAST="$(${pkgs.coreutils}/bin/cat "$UPD_STAMP" 2>/dev/null || true)"
+        case "$UPD_LAST" in "" | *[!0-9]*) UPD_LAST=0 ;; esac
+        UPD_NOW="$(${pkgs.coreutils}/bin/date +%s)"
+        if [ -x "$HOME/.local/bin/magpie" ] && [ "$((UPD_NOW - UPD_LAST))" -gt 86400 ]; then
+          if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+            export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+          fi
+          echo "==> 检查 magpie 自更新"
+          UPD_OUT="$("$HOME/.local/bin/magpie" update check 2>&1 || true)"
+          case "$UPD_OUT" in
+            *" is out"*)
+              echo "==> $UPD_OUT"
+              "$HOME/.local/bin/magpie" update \
+                || echo "警告: magpie 自更新失败（下次 timer 重试）" ;;
+            *)
+              echo "==> magpie 已是最新" ;;
+          esac
+          printf '%s\n' "$UPD_NOW" > "$UPD_STAMP"
+        fi
+
         # 首次启动时 magpie.service / bili.service 因二进制尚不存在而被
         # ConditionPathExists 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
         systemctl --user start magpie.service --no-block || true
@@ -1191,8 +1217,12 @@ PY
     Service = {
       Type = "simple";
       ExecStart = "%h/.local/bin/magpie serve";
-      # 阻止 Claude 订阅桥在网关启动后自动下载带 Magpie preload 的兼容构建。
-      Environment = [ "DISABLE_AUTOUPDATER=1" ];
+      # 不设 DISABLE_AUTOUPDATER: 该变量会把 magpie 钉在安装时的版本（"magpie keeps
+      # it at the newest release while it runs (DISABLE_AUTOUPDATER=1 holds it)"）。
+      # 现在允许自更新: settings.json 的 updateEvery=360（6h）决定检查频率，
+      # autoRestart=true 让新版本在网关空闲后自动切换；Claude Code 的下载另有
+      # settings.json 的 claudeCodeNoDownload=true 拦住，不依赖本变量。
+      # 兜底: magpie-install 每天最多主动 `magpie update` 一次（见下方脚本）。
       Restart = "on-failure";
       RestartSec = "5s";
     };

@@ -336,6 +336,14 @@ home-manager-restart) 每次 switch 跨实例 restart 触发重跑,
 
 > 注意:这些是脚本装的非声明式工具(自带自更新),换机重装时由用户级服务自动补装;
 > 若需手动补装，先装 Magpie，再执行上表对应命令。
+>
+> **Magpie 自更新（不钉版本）**：仓库不写死 magpie 版本号（`magpie-install` 只在缺失时
+> 安装）。`magpie.service` **不设** `DISABLE_AUTOUPDATER`（该变量会让 magpie 停在安装时的
+> 版本）；网关自身按 `~/.config/magpie/settings.json` 的 `updateEvery`（360 分钟）检查、
+> 下载并按 `autoRestart` 等空闲后切到新版（`magpie update` 默认等 in-flight 最多 10 分钟，
+> `--force` 才立即重启）。`magpie-install` 另加每天一次兜底（`self-update.stamp` 24h 节流）：
+> `magpie update check` 发现 `is out` 才执行 `magpie update`。Claude Code 的自动下载另由
+> `settings.json` 的 `claudeCodeNoDownload=true` 拦住，与 `DISABLE_AUTOUPDATER` 无关。
 
 **S3 Library 的跨平台 hooks**：Magpie Library 的 hooks 会随 S3 同步，
 其中可能带有 Windows `D:/.../billion-context` 路径；Magpie 没有 per-machine
