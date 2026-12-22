@@ -562,9 +562,11 @@ in
               "Bash(git reset --hard*)"
             ]) | unique))
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
+      # 直指 Magpie Library 源目录：新版 skill-router 把 ~/.claude/skills 收敛为单个
+      # magpie-skills 路由（content-hash 目录名，会变），不再有 ~/.claude/skills/<skill> 软链。
       | .statusLine = {
           type: "command",
-          command: ("node " + $home + "/.claude/skills/agent-statusbar/scripts/statusline-both.js"),
+          command: ("node " + $home + "/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js"),
           refreshInterval: 5
         }
       | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL) else . end
