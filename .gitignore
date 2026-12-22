@@ -4,6 +4,7 @@
 !.envrc
 !.gitattributes
 !.gitignore
+!LICENSE
 !*.kdl
 !*.lock
 !*.md

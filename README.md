@@ -1,5 +1,7 @@
 # nixos-config
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 基于 **NixOS 26.05 Flakes** 的桌面配置（[Niri](https://github.com/YaLTeR/niri) + [Noctalia Shell](https://github.com/noctalia-dev/noctalia-shell)，btrfs 四子卷 + 嵌套 `.snapshots` 快照子卷由 [disko](https://github.com/nix-community/disko) 管理，secrets 用 [sops-nix](https://github.com/Mic92/sops-nix) + SSH host key 加密）。
 
 按**两个场景**组织：安装与日常使用（场景一）/ 重装与更换设备（场景二）。用户名/主机名在 `hosts/default/local.nix` 定制，secrets 在 `secrets/`。
@@ -351,3 +353,9 @@ nixos-config/
 
 - secrets 经 **sops-nix + SSH host key** 加密签入 git，部署时自动解密到 `/run/secrets/`（tmpfs）
 - `secrets.yaml` 加密后可安全提交（无 host key 私钥无法解密）
+
+---
+
+## 许可
+
+本项目采用 [MIT License](LICENSE)（SPDX：`MIT`）。详见 [`LICENSE`](LICENSE)。
