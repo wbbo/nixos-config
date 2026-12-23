@@ -5,10 +5,15 @@
   mainUser = lib.mkForce "wbb";     # 用户名 (覆盖模板默认 user)
   mihomo-ui = "zashboard";          # mihomo WebUI: metacubexd / yacd / zashboard
 
-  # 第二块盘 (HGST 1T 机械盘, sdb1, LABEL=data): 挂载 /data。
-  # 首次使用已手工格式化 (sfdisk + mkfs.btrfs), 见 modules/nixos/data-disk.nix。
-  # data-disk.nix 默认已启用; 无盘机器由 ConditionPathExists 自动跳过挂载,
-  # Bottles 数据回退 /persist, 此处无需声明。
+  # 第二块盘 (Seagate ST1000DM010 1T 机械盘, sda1, LABEL=data): 2026-12-23
+  # 已从旧 NTFS 数据重新格式化为 btrfs。它不在 disko 里（重装系统盘不会动它），
+  # 由 modules/nixos/data-disk.nix 启动时自动挂到 /persist/extra/data；
+  # 无盘或未格式化时零等待跳过，Bottles 数据回退 /persist。
+  # 新增数据盘: mkfs.btrfs -L data2 /dev/sdX1，插入即自动挂到
+  # /persist/extra/data2（无需改配置）。
+  #
+  # 想把某个持久化家目录落到数据盘（重启生效；该目录不再受 snapper 快照保护）:
+  # dataDisk.dirs = { "code" = "data"; };
 
   # GTX 960M (Maxwell) 启用专有驱动: 下面两行必须**成对**取消注释 (漏掉 open
   # 那行不会被 eval 断言拦截 —— legacy_580 也带 open 模块变体, 会静默加载失败)。

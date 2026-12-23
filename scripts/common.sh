@@ -71,18 +71,59 @@ inject_resume_offset() {
 # + boot.nix 的 resume_offset): 适配是构建期临时状态 (rebuild/install 构建时生效,
 # 系统已固化), 完成后还原保持仓库干净 (分发模板语义); 精确限定三个文件,
 # 不碰 local.nix 等用户改动。失败时静默保留改动 (便于排障)。
-# 属主契约: git restore 只还内容, 部分路径 (过滤器/LFS) 会换 inode 让属主漂移;
-# 逐文件记录 restore 前属主并原样恢复 —— 无论运行者是 root 还是普通用户,
-# 三个文件的属主/属组始终等于 rebuild 开始时的值。
+#
+# 还原源是 adapt_backup 存的「适配前原样内容」, 不是 git HEAD: 工作区若有
+# 未提交改动, git restore --worktree 会把它们一并抹掉 (2026-12-23 实际发生:
+# boot.nix 的 NixOS 26.11 迁移改动被 build.sh 的还原钩子还原成 HEAD 旧版,
+# 下次构建才以 boot.initrd.systemd.enable 断言失败). 只有备份目录不存在时
+# 才退回 git restore 兜底。
+# 属主契约: 写回原 inode (cat > 文件) 不换属主; 逐文件记录 restore 前属主并
+# 原样恢复 —— 无论运行者是 root 还是普通用户, 属主/属组始终不变。
+adapt_backup_dir() {
+  local gd
+  gd="$(git rev-parse --git-dir 2>/dev/null || true)"
+  [ -n "$gd" ] || gd="${SCRIPT_DIR:-.}/.git"
+  case "$gd" in /*) ;; *) gd="$(pwd)/$gd" ;; esac
+  printf '%s/adapt-orig' "$gd"
+}
+
+# 在 adapt-hardware.sh 改写三个文件之前调用: 快照原样内容到 .git/adapt-orig。
+# 用 .ready 标记快照完整（否则无法区分「没备份过」和「适配前文件不存在」）。
+adapt_backup() {
+  local dir f b
+  dir="$(host_dir)"
+  b="$(adapt_backup_dir)"
+  rm -rf "$b"
+  mkdir -p "$b"
+  for f in "hosts/${dir}/hardware-configuration.nix" "hosts/${dir}/disks.nix" \
+           "modules/nixos/boot.nix"; do
+    if [ -f "$f" ]; then
+      mkdir -p "$b/$(dirname "$f")"
+      cp -p "$f" "$b/$f"
+    fi
+  done
+  : > "$b/.ready"
+}
+
 restore_adapt() {
-  local dir root_dir f owner
+  local dir root_dir f owner b
   dir="$(host_dir)"
   root_dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  b="$(adapt_backup_dir)"
   for f in "hosts/${dir}/hardware-configuration.nix" "hosts/${dir}/disks.nix" \
            "modules/nixos/boot.nix"; do
     owner="$(stat -c %u:%g "$f" 2>/dev/null || true)"
     [ -n "$owner" ] || owner="$(stat -c %u:%g "$root_dir" 2>/dev/null || true)"
-    git restore --worktree "$f" 2>/dev/null || true
-    [ -n "$owner" ] && chown "$owner" "$f" 2>/dev/null || true
+    if [ -f "$b/.ready" ]; then
+      if [ -f "$b/$f" ]; then
+        cat "$b/$f" > "$f" 2>/dev/null || cp -p "$b/$f" "$f"
+      else
+        # 适配前该文件不存在（如首次生成 hardware-configuration.nix）
+        rm -f "$f" 2>/dev/null || true
+      fi
+    else
+      git restore --worktree "$f" 2>/dev/null || true
+    fi
+    [ -n "$owner" ] && [ -e "$f" ] && chown "$owner" "$f" 2>/dev/null || true
   done
 }

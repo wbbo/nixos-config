@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-基于 **NixOS 26.05 Flakes** 的桌面配置（[Niri](https://github.com/YaLTeR/niri) + [Noctalia Shell](https://github.com/noctalia-dev/noctalia-shell)，btrfs 四子卷 + 嵌套 `.snapshots` 快照子卷由 [disko](https://github.com/nix-community/disko) 管理，secrets 用 [sops-nix](https://github.com/Mic92/sops-nix) + SSH host key 加密）。
+基于 **NixOS 26.11 Flakes** 的桌面配置（[Niri](https://github.com/YaLTeR/niri) + [Noctalia Shell](https://github.com/noctalia-dev/noctalia-shell)，btrfs 四子卷 + 嵌套 `.snapshots` 快照子卷由 [disko](https://github.com/nix-community/disko) 管理，secrets 用 [sops-nix](https://github.com/Mic92/sops-nix) + SSH host key 加密）。
 
 按**两个场景**组织：安装与日常使用（场景一）/ 重装与更换设备（场景二）。用户名/主机名在 `hosts/default/local.nix` 定制，secrets 在 `secrets/`。
 
@@ -39,7 +39,7 @@ token 用在三处（一份凭据、填一次 secrets）：
 
 ## 场景一：安装与日常使用（Live ISO → 装好后的维护）
 
-> **适用**：新机或重装，从空盘安装 NixOS。**要求**：EFI 启动、建议内存 8G+（不足自动创建 zram）；**目标磁盘会被整盘清空**。U 盘启动 NixOS 26.05 Live ISO、联网并打开终端。
+> **适用**：新机或重装，从空盘安装 NixOS。**要求**：EFI 启动、建议内存 8G+（不足自动创建 zram）；**目标磁盘会被整盘清空**。U 盘启动 NixOS 26.11 Live ISO、联网并打开终端。
 >
 > 安装脚本自动完成：disko 分区格式化 → 硬件适配（内核模块/hostPlatform/swapfile）→ token 自动解密 → host key 固化 → `nixos-install`。按下面 6 步走即可。
 
@@ -253,6 +253,8 @@ nixos-config/
 - 常驻挂载 FS 顶层（`subvolid=5`）至 `/mnt/btrfs-root`，供快照工具枚举子卷树。
 
 `resume_offset` 由 `scripts/adapt-hardware.sh` 构建前探测并注入 `boot.nix`（构建后还原），`hibernate-now` 每次休眠前也会动态探测；换盘/换内存后 rebuild 自动跟随。swapfile 大小同样由适配脚本按内存重写为与内存等大（上取整）。
+
+**额外数据盘**不写进 `disks.nix`（安装时会被一并格式化），由 `modules/nixos/data-disk.nix` 管理：独立 btrfs 盘按 `LABEL=data*` 寻址，启动时自动挂到 `/persist/extra/<LABEL>`（无盘零等待跳过）；新增盘 `mkfs.btrfs -L data2 /dev/sdX1` 即动态接入；`dataDisk.dirs = { "code" = "data"; }` 可把持久化家目录迁到数据盘（不再受 snapper 快照保护）。
 
 ---
 
