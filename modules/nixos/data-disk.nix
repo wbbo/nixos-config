@@ -25,7 +25,7 @@
 #
 # === 动态扩充 ===
 # 新盘只需 `sudo mkfs.btrfs -L data2 /dev/sdX1`：启动时自动挂载；运行中插入
-# 时由 extra-disks.path（监听 /dev/disk/by-label 变化）触发的同一脚本挂载，
+# 时由 extra-disks-hotplug.path（监听 /dev/disk/by-label 变化）触发的同一脚本挂载，
 # 无需改配置、无需 rebuild、无需重启。
 #
 # === 把家目录迁到额外盘（可选）===
@@ -177,8 +177,28 @@ in
       };
     };
 
-    # 运行中插入/更换数据盘：/dev/disk/by-label 变化即重扫（服务已退出，可再次触发）
-    systemd.paths.extra-disks = {
+    # 运行中插入/更换数据盘：/dev/disk/by-label 变化即重扫。必须用独立的
+    # hotplug 服务，不能直接触发 extra-disks.service：systemd 会给被 path
+    # 触发的服务自动加 After=<path 单元>，而 path 单元默认 After=sysinit.target，
+    # local-fs.target 又在 sysinit 之前 → 形成排序环：
+    #   local-fs ← home-wbb-code.mount ← extra-disks.service ← extra-disks.path
+    #   ← sysinit ← local-fs
+    # （2026-12-23 重启实测：systemd 删除 local-fs.target 的启动 job 破环，
+    # 系统状态 degraded）。独立服务只被 path 触发，不参与 local-fs 排序。
+    systemd.services.extra-disks-hotplug = {
+      description = "热插拔新数据盘时重新扫描挂载";
+      path = [
+        pkgs.coreutils
+        pkgs.util-linux
+        pkgs.systemd
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${mountScript}";
+      };
+    };
+
+    systemd.paths.extra-disks-hotplug = {
       description = "监听 /dev/disk/by-label 变化并挂载新数据盘";
       wantedBy = [ "multi-user.target" ];
       pathConfig.PathChanged = "/dev/disk/by-label";
