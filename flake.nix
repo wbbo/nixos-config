@@ -1,13 +1,13 @@
 {
-  description = "NixOS 26.05 + Niri + Noctalia Shell 桌面配置 (可分发模板)";
+  description = "NixOS 26.11 + Niri + Noctalia Shell 桌面配置 (可分发模板)";
 
   inputs = {
-    # NixOS 26.05 发行分支 (社区标准: github tarball + netrc 三条目认证, 见 nix.nix)
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # NixOS 26.11 发行分支 (社区标准: github tarball + netrc 三条目认证, 见 nix.nix)
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     # Home Manager
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -17,7 +17,7 @@
     # (分支解析走 api.github.com, 凭据由 github-netrc 的 api.github.com 条目提供,
     #  见 secrets.template.yaml; 安装期用 GITHUB_TOKEN 环境变量, 见 install.sh)
     # 注意: 不 follow 我们的 nixpkgs —— Noctalia 官方用 nixos-unstable 构建,
-    # follows 到 26.05 会导致旧 quickshell/luau 编译出插件 API 只支持 3-4
+    # follows 到 26.11 会导致旧 quickshell/luau 编译出插件 API 只支持 3-4
     # (mpvpaper 插件需 API 9)。保持官方 unstable 才能完整支持插件系统。
     noctalia = {
       url = "github:noctalia-dev/noctalia-shell";

@@ -73,9 +73,6 @@ in
   ### 休眠:resume 到 btrfs swapfile(label "nixos",install.sh 格式化时设 -L)
   boot.resumeDevice = resumeDevice;
 
-  ### systemd initrd: 提供干净的启动流程
-  boot.initrd.systemd.enable = true;
-
   ### 安静启动: 静默内核消息与 systemd 状态输出
   # greetd/tuigreet 跑在 tty1, 内核 console 也是 tty1 —— 不静默的话
   # "[ OK ] Started xxx" 会直接打在 tuigreet 的 TUI 界面上覆盖登录框。

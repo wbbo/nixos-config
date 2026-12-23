@@ -32,6 +32,11 @@ if [ "$(id -u)" != 0 ] && [ -f .git/index ] && [ "$(stat -c %u .git/index 2>/dev
     || { rm -f .git/index && git reset -q; }
 fi
 
+# 快照适配前的 boot.nix / disks.nix / hardware-configuration.nix 原样内容，
+# restore_adapt 只还原到这份快照（不再用 git restore，否则会抹掉工作区未提交
+# 改动；见 common.sh 的说明）。必须在下面任何改写之前调用。
+adapt_backup
+
 # ---- 1. hostPlatform: nix 内建 currentSystem (标准平台名, 免 uname 映射) ----
 # 不能省略该行: nixpkgs 的 hostPlatform 无默认值, 未设置会直接 throw
 HOST_PLATFORM="$(nix-instantiate --eval --raw --expr 'builtins.currentSystem' 2>/dev/null)"
