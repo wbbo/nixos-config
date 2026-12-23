@@ -12,7 +12,7 @@
 | 组件 | 角色 | 位置 / 安装方式 |
 |---|---|---|
 | Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、分组模型、额度、Library（skills/MCP/instructions）、状态行 | 官方 install.sh → `~/.local/bin/magpie`；`magpie.service` 用户单元（`--web`，key 在 `~/.config/magpie/web.env`） |
-| Codex CLI 0.178.0 | `codex-*` teammate 的真实后端，走 `codex app-server` | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`） |
+| Codex CLI 0.180.0 | `codex-*` teammate 的真实后端，走 `codex app-server` | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`） |
 | tmux | `teammateMode="tmux"` 给 teammate 开独立 pane | `home.packages`（需 `./build.sh` 后才进 PATH） |
 
 安装/补装链：`magpie-install.service`（幂等，缺失才装）里最后一段用 `uv tool install

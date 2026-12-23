@@ -12,8 +12,8 @@
   # 新增数据盘: mkfs.btrfs -L data2 /dev/sdX1，插入即自动挂到
   # /persist/extra/data2（无需改配置）。
   #
-  # 已迁移到数据盘的持久化家目录（重启生效；这些目录不再受 snapper 快照保护，
-  # 旧 /persist/home/wbb 副本保留作无盘回退）:
+  # 已迁移到数据盘的持久化家目录（重启生效；这些目录不再受 snapper 快照保护。
+  # 旧 @persist 副本已删除：数据盘缺失时这些目录为空目录，无旧数据回退）:
   dataDisk.dirs = {
     "code" = "data";
     ".codex" = "data";

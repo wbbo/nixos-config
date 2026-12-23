@@ -43,5 +43,6 @@
   };
 
   # https://nixos.org/manual/nixos/stable/options#opt-system.stateVersion
+  # 保持首次安装时的值，勿随 NixOS 版本升级修改（改了会触发数据迁移/破坏兼容）
   system.stateVersion = "26.05";
 }
