@@ -15,7 +15,7 @@
 
 | 组件 | 角色 | 位置 / 安装方式 |
 |---|---|---|
-| Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、分组模型、额度、Library（skills/MCP/instructions）、状态行 | 官方 install.sh → `~/.local/bin/magpie`；`magpie.service` 用户单元（`--web`，key 在 `~/.config/magpie/web.env`） |
+| Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、分组模型、额度、Library（skills/MCP/instructions）、状态行 | 官方 install.sh `--tui`（终端版 CLI/TUI + Web UI，不装 GUI 桌面版）→ `~/.local/bin/magpie`；`magpie.service` 用户单元 = `magpie serve --web=127.0.0.1:3430`（界面走浏览器 Web UI，key 在 `~/.config/magpie/web.env`） |
 | Claude Code | **lead**：Agent Teams 协调、`TeamCreate`/`Agent`/`SendMessage`、状态行 | Magpie 安装服务补装到 `~/.local/bin/claude` |
 | claude-anyteam 0.8.4 | spawn shim + 外部 CLI adapter（Codex App Server / `codex exec`） | `uv tool install` → `~/.local/share/uv/tools/claude-anyteam`，10 个软链在 `~/.local/bin` |
 | Codex CLI 0.180.0 | `codex-*` teammate 的真实后端，走 `codex app-server` | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`） |
