@@ -33,8 +33,9 @@
 # /persist/extra/data/home/<user>/code：
 #   extra-dir-binds.service 先把额外盘目录 bind 到 /persist/home/<user>/<dir>
 #   （必须早于 impermanence 生成的 home-<user>-<dir>.mount，后者再把它 bind 到
-#   ~/<dir>）；盘不在时跳过，impermanence 照常从系统盘 @persist 的目录 bind，
-#   即自动回退。目录必须在 modules/home/persist.nix 的持久化清单里。
+#   ~/<dir>）；盘不在时跳过，impermanence 照常从系统盘 @persist 的目录 bind
+#   （回退系统盘；若旧副本已删则只剩空目录）。目录必须在 modules/home/persist.nix
+#   的持久化清单里。
 #
 # === 首次使用一块数据盘（会清空该盘）===
 #   sudo sfdisk /dev/sdX          # GPT + 单分区（类型 L = Linux filesystem）
@@ -43,7 +44,8 @@
 #   sudo mkdir -p /persist/extra/data/home/<user>/code
 #   sudo cp -a /persist/home/<user>/code/. /persist/extra/data/home/<user>/code/
 #   在 local.nix 设 dataDisk.dirs."code" = "data"; → ./build.sh → 重启生效
-#   （旧数据留在 @persist 作为无盘回退，确认无误后可删除腾空间）
+#   （旧数据留在 @persist 作为无盘回退；确认无误后删掉可腾出系统盘空间，
+#    此后无盘时这些目录就是空的）
 #
 # Bottles 数据目录：有 data 盘时用 <mountRoot>/data/bottles，否则回退
 # /persist/home/<user>/.var/app/com.usebottles.bottles（两处都持久化；bind 而不是
@@ -149,7 +151,8 @@ in
       };
       description = ''
         把 impermanence 持久化的家目录落到额外盘：目录名（相对家目录）→ 磁盘 LABEL。
-        目录必须在 modules/home/persist.nix 的持久化清单里；盘不在时自动回退系统盘。
+        目录必须在 modules/home/persist.nix 的持久化清单里；盘不在时跳过，
+        impermanence 绑定 @persist 下原目录（无旧副本即空目录）。
       '';
     };
   };
@@ -204,7 +207,7 @@ in
       pathConfig.PathChanged = "/dev/disk/by-label";
     };
 
-    # 把登记的家目录 bind 到额外盘（盘不在则跳过，impermanence 回退系统盘）
+    # 把登记的家目录 bind 到额外盘（盘不在则跳过，impermanence 绑回 @persist 原目录）
     systemd.services.extra-dir-binds = lib.mkIf (cfg.dirs != { }) {
       description = "把登记的家目录 bind 到额外数据盘（无盘自动跳过）";
       wantedBy = [ "local-fs.target" ];

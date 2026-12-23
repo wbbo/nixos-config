@@ -41,6 +41,7 @@
   home = {
     username = mainUser;
     homeDirectory = "/home/${mainUser}";
+    # 保持首次安装时的值，勿随 NixOS/HM 版本升级修改
     stateVersion = "26.05";
   };
 

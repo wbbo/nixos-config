@@ -3,7 +3,7 @@
 # 系统级安装到 /var/lib/flatpak (普通可写目录, 跨 rebuild 保留);
 # 安装授权走 polkit (认证代理: Noctalia 内建, 见 home/programs/noctalia.nix)。
 # 依赖 xdg.portal (desktop.nix 已启用 gnome+gtk 双 portal, 模块断言要求)。
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 {
   services.flatpak.enable = true;
 
@@ -100,7 +100,7 @@
     "/var/lib/flatpak/overrides".d = { };
     "/var/lib/flatpak/overrides/com.usebottles.bottles"."f+".argument = ''
       [Context]
-      filesystems=/home/wbb/code:ro;
+      filesystems=/home/${config.mainUser}/code:ro;
     '';
   };
 

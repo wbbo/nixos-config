@@ -18,7 +18,7 @@
 | Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、分组模型、额度、Library（skills/MCP/instructions）、状态行 | 官方 install.sh → `~/.local/bin/magpie`；`magpie.service` 用户单元（`--web`，key 在 `~/.config/magpie/web.env`） |
 | Claude Code | **lead**：Agent Teams 协调、`TeamCreate`/`Agent`/`SendMessage`、状态行 | Magpie 安装服务补装到 `~/.local/bin/claude` |
 | claude-anyteam 0.8.4 | spawn shim + 外部 CLI adapter（Codex App Server / `codex exec`） | `uv tool install` → `~/.local/share/uv/tools/claude-anyteam`，10 个软链在 `~/.local/bin` |
-| Codex CLI 0.178.0 | `codex-*` teammate 的真实后端，走 `codex app-server` | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`） |
+| Codex CLI 0.180.0 | `codex-*` teammate 的真实后端，走 `codex app-server` | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`） |
 | tmux | `teammateMode="tmux"` 给 teammate 开独立 pane | `home.packages`（需 `./build.sh` 后才进 PATH） |
 | agent-statusbar skill | Claude/Codex 状态行（含 `magpie statusline` 路由模型+额度） | Magpie Library：`~/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js`（Claude `statusLine` 直指，不经 skill-router） |
 | claude-anyteam skill | anyteam 操作/诊断手册（本机 0.8.4 能力边界与流程） | Magpie Library：`~/.config/magpie/library/skills/claude-anyteam`（经 `magpie-skills` 路由 / Codex `~/.codex/skills` 软链） |

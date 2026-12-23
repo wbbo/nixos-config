@@ -717,7 +717,7 @@ try:
         del servers["quota_line"]
 
     projects = table(doc, "projects")
-    for project in ("/home/wbb/code/nixos-config",):
+    for project in (str(HOME / "code" / "nixos-config"),):
         entry = table(projects, project)
         entry["trust_level"] = "trusted"
 
