@@ -1080,6 +1080,184 @@ PY
           fi
         fi
 
+        # GitNexus：代码知识图谱（MCP + skills + hooks）。CLI 用 pnpm 全局装入
+        # ~/.local/share/pnpm（已持久化），bin 落到 ~/.local/bin。MCP 经 Magpie
+        # Library 仅本机注册（--local），避免 S3 同步到未安装 GitNexus 的设备；
+        # skills 写 ~/.claude/skills 与 ~/.agents/skills；hooks 写 Claude
+        # settings.json 与 ~/.codex/hooks.json。升级走网络且可能很慢，24h 节流；
+        # 缺失时立即安装。全部幂等。
+        GNX_BIN="$HOME/.local/bin/gitnexus"
+        GNX_UPDATE_STAMP="$HOME/.local/state/magpie/gitnexus-update.stamp"
+        GNX_SETUP_MARKER="$HOME/.local/state/magpie/gitnexus-setup.version"
+        mkdir -p "$(dirname "$GNX_UPDATE_STAMP")"
+        GNX_UPDATE_DUE=1
+        if [ -f "$GNX_UPDATE_STAMP" ] \
+          && [ -n "$(find "$GNX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
+          GNX_UPDATE_DUE=0
+        fi
+        GNX_OK=0
+        if [ -x "$GNX_BIN" ] && "$GNX_BIN" --version >/dev/null 2>&1; then
+          GNX_OK=1
+        fi
+        if [ "$GNX_OK" = 0 ] || [ "$GNX_UPDATE_DUE" = 1 ]; then
+          for i in 1 2 3; do
+            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+              break
+            fi
+            [ "$i" = 3 ] || sleep 2
+          done
+          echo "==> 安装/更新 gitnexus（pnpm 全局，经代理）"
+          GNX_PNPM="${pkgs.pnpm_10}/bin/pnpm"
+          if (cd /tmp && PATH="$HOME/.local/bin:$PATH" ${pkgs.coreutils}/bin/timeout 900 "$GNX_PNPM" --config.global-bin-dir="$HOME/.local/bin" add -g gitnexus@latest) \
+            && [ -x "$GNX_BIN" ] && "$GNX_BIN" --version >/dev/null 2>&1; then
+            GNX_OK=1
+          else
+            echo "警告: gitnexus 安装/更新失败，稍后自动重试（journalctl --user -u magpie-install）"
+            if [ -x "$GNX_BIN" ] && "$GNX_BIN" --version >/dev/null 2>&1; then
+              GNX_OK=1
+            else
+              GNX_OK=0
+              FAIL=1
+            fi
+          fi
+          if [ "$GNX_UPDATE_DUE" = 1 ] && [ "$GNX_OK" = 1 ]; then
+            touch "$GNX_UPDATE_STAMP"
+          fi
+        fi
+        if [ "$GNX_OK" = 1 ]; then
+          GNX_PNPM="${pkgs.pnpm_10}/bin/pnpm"
+          GNX_MODULES="$("$GNX_PNPM" --config.global-bin-dir="$HOME/.local/bin" root -g 2>/dev/null | tail -n 1)"
+          GNX_PKG="$(${pkgs.coreutils}/bin/readlink -f "$GNX_MODULES/gitnexus" 2>/dev/null || true)"
+          GNX_VERSION="$("$GNX_BIN" --version 2>/dev/null | head -n 1)"
+          GNX_NEED_SETUP=0
+          if [ -n "$GNX_VERSION" ] && [ "$(cat "$GNX_SETUP_MARKER" 2>/dev/null || true)" != "$GNX_VERSION" ]; then
+            GNX_NEED_SETUP=1
+          fi
+          if [ ! -f "$HOME/.claude/skills/gitnexus-exploring/SKILL.md" ] \
+            || [ ! -f "$HOME/.agents/skills/gitnexus-exploring/SKILL.md" ] \
+            || [ ! -f "$HOME/.claude/hooks/gitnexus/gitnexus-hook.cjs" ] \
+            || [ ! -f "$HOME/.codex/hooks/gitnexus/gitnexus-hook.cjs" ]; then
+            GNX_NEED_SETUP=1
+          fi
+          if [ "$GNX_NEED_SETUP" = 1 ] && [ -d "$GNX_PKG/skills" ]; then
+            echo "==> 初始化 gitnexus（skills / hooks / MCP）"
+            GNX_SETUP_OK=1
+            for dest in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+              mkdir -p "$dest"
+              for entry in "$GNX_PKG/skills"/*; do
+                [ -e "$entry" ] || continue
+                base="$(basename "$entry")"
+                case "$base" in
+                  *.md)
+                    name="$(basename "$entry" .md)"
+                    mkdir -p "$dest/$name" && cp -f "$entry" "$dest/$name/SKILL.md" || GNX_SETUP_OK=0
+                    ;;
+                  *)
+                    if [ -f "$entry/SKILL.md" ]; then
+                      mkdir -p "$dest/$base" && cp -a "$entry/." "$dest/$base/" || GNX_SETUP_OK=0
+                    fi
+                    ;;
+                esac
+              done
+            done
+            GNX_HOOK_OK=1
+            for dest in "$HOME/.claude/hooks/gitnexus" "$HOME/.codex/hooks/gitnexus"; do
+              mkdir -p "$dest" || GNX_HOOK_OK=0
+              cp -f "$GNX_PKG/hooks/claude/gitnexus-hook.cjs" "$dest/gitnexus-hook.cjs" || GNX_HOOK_OK=0
+              for helper in hook-lock.cjs hook-db-lock-probe.cjs win-rm-list-json.ps1 resolve-analyze-cmd.cjs registry-query.cjs; do
+                cp -f "$GNX_PKG/hooks/claude/$helper" "$dest/$helper" || GNX_HOOK_OK=0
+              done
+              ${pkgs.python3}/bin/python3 - "$dest/gitnexus-hook.cjs" "$GNX_PKG/dist/cli/index.js" <<'PY' || GNX_HOOK_OK=0
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+cli = sys.argv[2].replace("\\", "/")
+old = "let cliPath = path.resolve(__dirname, '..', '..', 'dist', 'cli', 'index.js');"
+new = "let cliPath = " + json.dumps(cli) + ";"
+text = path.read_text(encoding="utf-8")
+if old in text:
+    text = text.replace(old, new)
+elif new not in text:
+    raise SystemExit(f"gitnexus hook cliPath literal not found: {path}")
+path.write_text(text, encoding="utf-8")
+PY
+            done
+            if [ "$GNX_HOOK_OK" = 1 ]; then
+              merge_gnx_hook() {
+                cfg="$1"
+                cmd="$2"
+                if [ ! -f "$cfg" ]; then
+                  mkdir -p "$(dirname "$cfg")"
+                  umask 077
+                  printf '{}\n' > "$cfg"
+                  umask 022
+                fi
+                if ! ${pkgs.jq}/bin/jq -e . "$cfg" >/dev/null 2>&1; then
+                  echo "警告: $cfg 不是合法 JSON，跳过 gitnexus hook 注册"
+                  return 0
+                fi
+                tmp="$cfg.tmp.$$"
+                if ${pkgs.jq}/bin/jq --arg cmd "$cmd" '
+                  .hooks = (.hooks // {}) |
+                  .hooks.PreToolUse = (
+                    ((.hooks // {}).PreToolUse // []) as $a |
+                    if ([$a[]? | (.hooks // [])[]? | .command // ""] | map(select(contains("gitnexus-hook"))) | length) > 0
+                    then $a
+                    else $a + [{"matcher":"Grep|Glob|Bash","hooks":[{"type":"command","command":$cmd,"timeout":10,"statusMessage":"Enriching with GitNexus graph context..."}]}]
+                    end
+                  ) |
+                  .hooks.PostToolUse = (
+                    ((.hooks // {}).PostToolUse // []) as $a |
+                    if ([$a[]? | (.hooks // [])[]? | .command // ""] | map(select(contains("gitnexus-hook"))) | length) > 0
+                    then $a
+                    else $a + [{"matcher":"Bash","hooks":[{"type":"command","command":$cmd,"timeout":10,"statusMessage":"Checking GitNexus index freshness..."}]}]
+                    end
+                  )
+                ' "$cfg" > "$tmp"; then
+                  chmod --reference="$cfg" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+                  mv "$tmp" "$cfg"
+                else
+                  rm -f "$tmp"
+                  GNX_HOOK_OK=0
+                  echo "警告: 写入 $cfg 的 gitnexus hook 失败"
+                fi
+              }
+              merge_gnx_hook "$HOME/.claude/settings.json" "node '$HOME/.claude/hooks/gitnexus/gitnexus-hook.cjs'"
+              merge_gnx_hook "$HOME/.codex/hooks.json" "node '$HOME/.codex/hooks/gitnexus/gitnexus-hook.cjs'"
+            else
+              echo "警告: gitnexus hook 安装失败，跳过注册（下次重试）"
+            fi
+            if [ "$GNX_SETUP_OK" = 1 ] && [ "$GNX_HOOK_OK" = 1 ]; then
+              printf '%s\n' "$GNX_VERSION" > "$GNX_SETUP_MARKER"
+            fi
+          fi
+          # MCP：经 Magpie Library 仅本机注册，hub 对 Claude/Codex 暴露；
+          # 不写 ~/.claude.json / ~/.codex/config.toml 的直接 MCP 条目。
+          if [ -x "$HOME/.local/bin/magpie" ]; then
+            GNX_MCP_JSON="$("$HOME/.local/bin/magpie" library mcp show gitnexus 2>/dev/null || true)"
+            if ! printf '%s' "$GNX_MCP_JSON" | ${pkgs.jq}/bin/jq -e '.name == "gitnexus"' >/dev/null 2>&1; then
+              "$HOME/.local/bin/magpie" library mcp add gitnexus "$GNX_BIN" mcp agents=claude,codex --local >/dev/null 2>&1 \
+                || echo "警告: 注册 gitnexus MCP 失败（稍后重试）"
+            else
+              if ! printf '%s' "$GNX_MCP_JSON" | ${pkgs.jq}/bin/jq -e --arg cmd "$GNX_BIN" '.command == $cmd and ((.args // []) == ["mcp"])' >/dev/null 2>&1; then
+                "$HOME/.local/bin/magpie" library mcp rm gitnexus >/dev/null 2>&1 || true
+                "$HOME/.local/bin/magpie" library mcp add gitnexus "$GNX_BIN" mcp agents=claude,codex --local >/dev/null 2>&1 \
+                  || echo "警告: 更新 gitnexus MCP 失败（稍后重试）"
+              else
+                if ! printf '%s' "$GNX_MCP_JSON" | ${pkgs.jq}/bin/jq -e '.local == true' >/dev/null 2>&1; then
+                  "$HOME/.local/bin/magpie" library mcp local gitnexus on >/dev/null 2>&1 || true
+                fi
+                if ! printf '%s' "$GNX_MCP_JSON" | ${pkgs.jq}/bin/jq -e '(.agents // []) as $a | ($a | index("claude")) != null and ($a | index("codex")) != null' >/dev/null 2>&1; then
+                  "$HOME/.local/bin/magpie" library mcp agents gitnexus claude,codex >/dev/null 2>&1 || true
+                fi
+              fi
+            fi
+          fi
+        fi
+
         claude_download_off
 
         # 本机 hooks 投影：在 S3/Library 回写后再次清理 Windows bili hook。

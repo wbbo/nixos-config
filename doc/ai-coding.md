@@ -22,10 +22,17 @@
 | tmux | `teammateMode="tmux"` 给 teammate 开独立 pane | `home.packages`（需 `./build.sh` 后才进 PATH） |
 | agent-statusbar skill | Claude/Codex 状态行（含 `magpie statusline` 路由模型+额度） | Magpie Library：`~/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js`（Claude `statusLine` 直指，不经 skill-router） |
 | claude-anyteam skill | anyteam 操作/诊断手册（本机 0.8.4 能力边界与流程） | Magpie Library：`~/.config/magpie/library/skills/claude-anyteam`（经 `magpie-skills` 路由 / Codex `~/.codex/skills` 软链） |
+| GitNexus 1.6.12 | 代码知识图谱：Tree-sitter 解析 + LadybugDB 存储，经 MCP 给 Claude/Codex 提供调用链、影响面与聚类查询 | pnpm 全局安装到 `~/.local/share/pnpm`，CLI 在 `~/.local/bin/gitnexus`；`magpie-install.service` 幂等安装/更新（24h 节流） |
 
 安装/补装链：`magpie-install.service`（幂等，缺失才装）里最后一段用 `uv tool install
 --prerelease=allow --python <nixpkgs python3.13> claude-anyteam` 补装 anyteam，经代理
 `127.0.0.1:7890`；venv 在 `~/.local/share/uv`（已进 impermanence），重启/重装后不重下。
+同一服务还负责 GitNexus：用 nixpkgs `pnpm_10` 以
+`--config.global-bin-dir=$HOME/.local/bin add -g gitnexus@latest` 安装/升级，缺失立即装、
+升级 24h 节流；随后把包内 skills 同步到 `~/.claude/skills` 与 `~/.agents/skills`，hooks 同步到
+`~/.claude/hooks/gitnexus` 与 `~/.codex/hooks/gitnexus` 并幂等注册到
+`~/.claude/settings.json` / `~/.codex/hooks.json`，MCP 以 `magpie library mcp add gitnexus
+... --local` 仅本机注册。
 
 ## 二、调用链
 
@@ -60,9 +67,9 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 | 文件 | 内容 |
 |---|---|
-| `modules/home/programs/magpie.nix` | `anyteamShim`；`anyteamCompat`（Claude 2.1.x team 配置兼容补丁）；`atlassianMcp`（经 `home.file` 装到 `~/.local/bin/mcp-atlassian-local`，供 `magpie library mcp here` 本机覆盖）；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80`、`CLAUDE_ANYTEAM_*_BINARY`、`$schema`、`permissions.deny`；`claudeModels` 只投影本机 `~/.claude/settings.json`（含 `CLAUDE_CODE_MODEL_CAPABILITIES`、压缩/输出、`modelPicker`）；`codex-settings` 写 `features.async_compaction.model_async_compact_threshold_percent=80`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段与 MCP `here` 本机覆盖 |
+| `modules/home/programs/magpie.nix` | `anyteamShim`；`anyteamCompat`（Claude 2.1.x team 配置兼容补丁）；`atlassianMcp`（经 `home.file` 装到 `~/.local/bin/mcp-atlassian-local`，供 `magpie library mcp here` 本机覆盖）；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80`、`CLAUDE_ANYTEAM_*_BINARY`、`$schema`、`permissions.deny`；`claudeModels` 只投影本机 `~/.claude/settings.json`（含 `CLAUDE_CODE_MODEL_CAPABILITIES`、压缩/输出、`modelPicker`）；`codex-settings` 写 `features.async_compaction.model_async_compact_threshold_percent=80`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段、MCP `here` 本机覆盖与 GitNexus 安装/初始化段 |
 | `modules/home/programs/claude-title-hook.py` | Claude 终端标签兜底：`/goal`、AI 标题失败、恢复无标题旧会话时把标题设为会话名（已有 AI/自定义标题不干预） |
-| `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链） |
+| `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链）；`.gitnexus` / `.lbdb` / `.agents/skills`（GitNexus 注册表、扩展缓存与 Codex 技能目录） |
 | `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成；`claudeModels` 投影 `ANTHROPIC_DEFAULT_*`、能力声明、压缩/输出、`modelPicker`（`ANTHROPIC_BASE_URL` 非空则保留原值，如 bili 代理链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425`）；统一 `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80` |
 | `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（Codex 流量走 billion-context 共享代理，常驻于 `bili.service`） |
 
@@ -325,3 +332,29 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   hook 反复写回；`magpie-install` 在 S3 配置与 `claudeModels` 之后再次 `hookProjector` 收尾。
 - `claude_download_off` 写入的 `settings.json` `claudeCodeNoDownload` 属本机字段（切换后
   `magpie s3 preview` 仍显示 `settings: the same on both`）。
+
+## 十二、GitNexus 代码知识图谱（2026-12-23）
+
+- **定位**：GitNexus 把代码仓库解析成图（符号、调用链、依赖、社区聚类、执行流），通过 MCP
+  向 Claude Code / Codex 提供 `query`、`context`、`impact`、`detect_changes` 等工具；本机
+  由 `magpie-install.service` 安装到 `~/.local/bin/gitnexus`，包本体在已持久化的
+  `~/.local/share/pnpm`。升级走 pnpm 全局安装，24h 节流（stamp：
+  `~/.local/state/magpie/gitnexus-update.stamp`），缺失时立即补装。
+- **MCP 边界**：不运行上游 `gitnexus setup` 直接改 `~/.claude.json` / `~/.codex/config.toml`；
+  改为 `magpie library mcp add gitnexus ~/.local/bin/gitnexus mcp agents=claude,codex --local`
+  仅在本机 Library 注册，由 Magpie hub 暴露给两个 agent（S3 不会把它同步到未装 GitNexus 的
+  设备）。`magpie-install` 用 `mcp show` 检查并幂等修正 command/args 与 agents。
+- **Skills**：包内 12 个标准 skills（flat `.md` 转目录 `SKILL.md`）同步到
+  `~/.claude/skills/gitnexus-*` 与 `~/.agents/skills/gitnexus-*`（Codex 读取后者）；
+  `~/.agents/skills` 已进 `modules/home/persist.nix`（`.gitnexus` / `.lbdb` 一并持久化）。
+- **Hooks**：上游 `setup` 的 Claude/Codex hooks 由安装段自行落地到
+  `~/.claude/hooks/gitnexus` 与 `~/.codex/hooks/gitnexus`，并把 hook 内 `cliPath` 改为当前
+  pnpm 包的绝对 `dist/cli/index.js`；再以 jq 原子合并写入 `~/.claude/settings.json` 与
+  `~/.codex/hooks.json` 的 `PreToolUse`（`Grep|Glob|Bash`）和 `PostToolUse`（`Bash`），
+  按 `gitnexus-hook` 命令去重。Codex 新增 hook 需在 TUI 中一次性确认信任
+  （`~/.codex/config.toml` 的 `[hooks.state]`）。
+- **初始化与索引**：安装段只做 CLI、skills、hooks、MCP 初始化，**不自动 `gitnexus analyze`**
+  （该命令会改写仓库 `AGENTS.md` / `CLAUDE.md` 并生成 `.claude/skills`）。需要索引某仓库时
+  手动执行：仅索引用 `gitnexus analyze --index-only`，或明确接受生成文件后再运行不带参数的
+  命令。已知限制：LadybugDB 官方扩展源当前对 `fts` 返回 404，`query` 会退化；`cypher`
+  与 `context` 等图查询可用，待上游修复后重跑 `gitnexus doctor` 验证。

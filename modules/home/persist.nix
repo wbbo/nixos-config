@@ -88,6 +88,11 @@
       # 本体与 ~/.context-mode（索引/统计）；补装由 magpie-install 负责。
       ".local/node_modules/context-mode"
       ".context-mode"
+      # GitNexus：全局注册表（~/.gitnexus/registry.json）、LadybugDB 扩展缓存
+      # 与 Codex 读取的技能目录（~/.agents/skills，Claude 侧在 .claude 下已持久化）。
+      ".gitnexus"
+      ".lbdb"
+      ".agents/skills"
       # fcitx5/rime 输入法数据整目录持久化: userdb=词频/自造词, sync=词库
       # 快照, user.yaml/installation.yaml=方案选择与同步设备身份
       # (installation_id 变了会被 sync 当新设备)。整目录 bind 取代原先
