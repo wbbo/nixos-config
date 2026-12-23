@@ -10,6 +10,11 @@ let
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
   '';
 
+  # Codex 0.180 的 PostToolUse 支持 decision="block" + reason 替换已完成的
+  # 工具结果；context-mode 上游只实现了 Claude 的 updatedToolOutput，Codex
+  # 适配器因此丢弃 replace。由 magpie-install 在插件安装/升级后幂等打补丁。
+  contextModeCodexHook = ./context-mode-codex-hook.py;
+
   # claude-anyteam 的 spawn shim 在拉起外部 CLI teammate 时，会用 PATH 里的
   # `python` 做 wrapper MCP import 探针、用 `claude-anyteam-wrapper` 做 MCP 入口。
   # uv tool 的 venv bin 不在 Claude 会话 PATH 中，这里仅在路由前缀
@@ -1070,6 +1075,15 @@ PY
               ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
             elif [ "$CTX_UPDATE_DUE" = 1 ]; then
               ${pkgs.coreutils}/bin/timeout 30 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
+            fi
+            CTX_PLUGIN_HOOKS="$(${pkgs.coreutils}/bin/ls -1dt "$HOME"/.codex/plugins/cache/context-mode/context-mode/*/.codex-plugin/hooks.json 2>/dev/null | ${pkgs.coreutils}/bin/head -n 1 || true)"
+            if [ -n "$CTX_PLUGIN_HOOKS" ]; then
+              CTX_PLUGIN_ROOT="$(${pkgs.coreutils}/bin/dirname "$(${pkgs.coreutils}/bin/dirname "$CTX_PLUGIN_HOOKS")")"
+              ${pkgs.python3}/bin/python3 "${contextModeCodexHook}" "$CTX_PLUGIN_ROOT/hook.mjs" \
+                || echo "警告: context-mode Codex PostToolUse 补丁失败"
+              # 修改 hook.mjs 会改变 Codex 的 trusted_content_hash；重跑 setup
+              # 只刷新 hooks.state，不会覆盖插件文件。
+              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
             fi
             if ! "$HOME/.local/bin/context-mode" doctor --agents codex >/dev/null 2>&1; then
               ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true

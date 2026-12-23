@@ -312,6 +312,12 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   `~/.codex/config.toml`，`magpie codex` 重写回直连后自动收敛），使 Codex 流量也经
   billion-context 的窗口对齐/上下文压缩（bili 日志出现 `[codex-responses-ws]`、
   `[codex] effective window clamped`）。
+- Codex 的 context-mode 还补了一层工具输出压缩：Codex 0.180 的 `PostToolUse` 支持
+  `{"decision":"block","reason":...}` 替换已完成的工具结果，而上游 context-mode
+  只实现了 Claude 的 `updatedToolOutput`，Codex 适配器会丢弃 `replace`。
+  `modules/home/programs/context-mode-codex-hook.py` 在插件安装/升级后幂等打补丁，
+  随后 `context-mode setup --yes --agents codex` 刷新 `[hooks.state]` 信任。实测
+  23,910 B 的 shell 输出只回传 233 B（约 99%），PreToolUse 对 curl/build 的拦截不变。
 
 ## 十一、同步与投影边界（2026-12-19）
 
