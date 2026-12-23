@@ -17,6 +17,9 @@
 
 安装/补装链：`magpie-install.service`（幂等，缺失才装）里最后一段用 `uv tool install
 `127.0.0.1:7890`；venv 在 `~/.local/share/uv`（已进 impermanence），重启/重装后不重下。
+同一服务还负责 GitNexus：用 nixpkgs `pnpm_10` 以
+`--config.global-bin-dir=$HOME/.local/bin add -g gitnexus@latest` 安装/升级，缺失立即装、
+... --local` 仅本机注册。
 
 ## 二、调用链
 
@@ -41,7 +44,7 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 | 文件 | 内容 |
 |---|---|
-| `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链） |
+| `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链）；`.gitnexus` / `.lbdb` / `.agents/skills`（GitNexus 注册表、扩展缓存与 Codex 技能目录） |
 | `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（Codex 流量走 billion-context 共享代理，常驻于 `bili.service`） |
 
 > `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；
@@ -239,3 +242,21 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   构建产物路径）。
 - `library rtk on codex` 仅在 Codex 缺 RTK hook 时调用，避免把共享 Library 的 Windows bili
   `magpie s3 preview` 仍显示 `settings: the same on both`）。
+
+## 十二、GitNexus 代码知识图谱（2026-12-23）
+
+- **定位**：GitNexus 把代码仓库解析成图（符号、调用链、依赖、社区聚类、执行流），通过 MCP
+  由 `magpie-install.service` 安装到 `~/.local/bin/gitnexus`，包本体在已持久化的
+  `~/.local/share/pnpm`。升级走 pnpm 全局安装，24h 节流（stamp：
+  `~/.local/state/magpie/gitnexus-update.stamp`），缺失时立即补装。
+  仅在本机 Library 注册，由 Magpie hub 暴露给两个 agent（S3 不会把它同步到未装 GitNexus 的
+  设备）。`magpie-install` 用 `mcp show` 检查并幂等修正 command/args 与 agents。
+- **Skills**：包内 12 个标准 skills（flat `.md` 转目录 `SKILL.md`）同步到
+  `~/.agents/skills` 已进 `modules/home/persist.nix`（`.gitnexus` / `.lbdb` 一并持久化）。
+  `~/.codex/hooks.json` 的 `PreToolUse`（`Grep|Glob|Bash`）和 `PostToolUse`（`Bash`），
+  按 `gitnexus-hook` 命令去重。Codex 新增 hook 需在 TUI 中一次性确认信任
+  （`~/.codex/config.toml` 的 `[hooks.state]`）。
+- **初始化与索引**：安装段只做 CLI、skills、hooks、MCP 初始化，**不自动 `gitnexus analyze`**
+  手动执行：仅索引用 `gitnexus analyze --index-only`，或明确接受生成文件后再运行不带参数的
+  命令。已知限制：LadybugDB 官方扩展源当前对 `fts` 返回 404，`query` 会退化；`cypher`
+  与 `context` 等图查询可用，待上游修复后重跑 `gitnexus doctor` 验证。
