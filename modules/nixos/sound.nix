@@ -7,8 +7,9 @@
     enable = true;
     alsa.enable = true;
     pulse.enable = true;
-    # JACK 兼容层(专业音频软件)
-    jack.enable = true;
+    # 不启用 services.pipewire.jack: 26.11 起已废弃 (它靠全局 LD_LIBRARY_PATH
+    # 注入 libjack 属全局污染)。若需 JACK 客户端, 用 pw-jack 包装器启动该程序
+    # (pipewire.jack 包), 不再全局开启。
 
     ### Redmi 电脑音箱 (MV-SILICON USB 声卡) 的「音量悬崖」workaround ——
     ### 该卡硬件混音器是纯增益型刻度 (raw 0..4096 = 0dB..+16dB): 没有负 dB
