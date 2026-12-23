@@ -12,8 +12,14 @@
   # 新增数据盘: mkfs.btrfs -L data2 /dev/sdX1，插入即自动挂到
   # /persist/extra/data2（无需改配置）。
   #
-  # 想把某个持久化家目录落到数据盘（重启生效；该目录不再受 snapper 快照保护）:
-  # dataDisk.dirs = { "code" = "data"; };
+  # 已迁移到数据盘的持久化家目录（重启生效；这些目录不再受 snapper 快照保护，
+  # 旧 /persist/home/wbb 副本保留作无盘回退）:
+  #   code 42G（git 仓库）/.codex 4.9G/.claude 2.2G → /persist/extra/data/home/wbb/
+  dataDisk.dirs = {
+    "code" = "data";
+    ".codex" = "data";
+    ".claude" = "data";
+  };
 
   # GTX 960M (Maxwell) 启用专有驱动: 下面两行必须**成对**取消注释 (漏掉 open
   # 那行不会被 eval 断言拦截 —— legacy_580 也带 open 模块变体, 会静默加载失败)。
