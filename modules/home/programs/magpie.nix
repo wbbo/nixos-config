@@ -9,6 +9,10 @@ let
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
   '';
 
+  # Codex 0.180 的 PostToolUse 支持 decision="block" + reason 替换已完成的
+  # 适配器因此丢弃 replace。由 magpie-install 在插件安装/升级后幂等打补丁。
+  contextModeCodexHook = ./context-mode-codex-hook.py;
+
   # （codex-*/gemini-*/kimi-*）时把 venv bin 前置到 PATH 再转交 shim：
     agent_name=""
     prev=""
@@ -950,6 +954,15 @@ PY
               ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
             elif [ "$CTX_UPDATE_DUE" = 1 ]; then
               ${pkgs.coreutils}/bin/timeout 30 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
+            fi
+            CTX_PLUGIN_HOOKS="$(${pkgs.coreutils}/bin/ls -1dt "$HOME"/.codex/plugins/cache/context-mode/context-mode/*/.codex-plugin/hooks.json 2>/dev/null | ${pkgs.coreutils}/bin/head -n 1 || true)"
+            if [ -n "$CTX_PLUGIN_HOOKS" ]; then
+              CTX_PLUGIN_ROOT="$(${pkgs.coreutils}/bin/dirname "$(${pkgs.coreutils}/bin/dirname "$CTX_PLUGIN_HOOKS")")"
+              ${pkgs.python3}/bin/python3 "${contextModeCodexHook}" "$CTX_PLUGIN_ROOT/hook.mjs" \
+                || echo "警告: context-mode Codex PostToolUse 补丁失败"
+              # 修改 hook.mjs 会改变 Codex 的 trusted_content_hash；重跑 setup
+              # 只刷新 hooks.state，不会覆盖插件文件。
+              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
             fi
             if ! "$HOME/.local/bin/context-mode" doctor --agents codex >/dev/null 2>&1; then
               ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
