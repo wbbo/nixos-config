@@ -44,7 +44,6 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 | 文件 | 内容 |
 |---|---|
-| `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链）；`.gitnexus` / `.lbdb` / `.agents/skills`（GitNexus 注册表、扩展缓存与 Codex 技能目录） |
 | `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（Codex 流量走 billion-context 共享代理，常驻于 `bili.service`） |
 
 > `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；

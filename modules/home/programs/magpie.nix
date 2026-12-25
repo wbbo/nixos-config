@@ -730,9 +730,11 @@ PY
         fi
         [ "$CODEX_OK" = 1 ] || NEED=1
 
+        fi
+
         if [ "$NEED" = 1 ]; then
 
-          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:${pkgs.gawk}/bin:${pkgs.gnutar}/bin:${pkgs.gzip}/bin:${pkgs.curl}/bin:${pkgs.jq}/bin:${pkgs.zstd}/bin:$PATH"
+          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:${pkgs.gawk}/bin:${pkgs.gnutar}/bin:${pkgs.gzip}/bin:${pkgs.curl}/bin:${pkgs.jq}/bin:${pkgs.zstd}/bin:${pkgs.openssl}/bin:$PATH"
           export CODEX_NON_INTERACTIVE=true
           echo "==> 后台补装 magpie（官方 install.sh）"
           echo "--- HOME=$HOME"; ls -la "$HOME/.local/bin/" 2>/dev/null | head -5 || true
@@ -779,6 +781,15 @@ PY
           fi
           [ -x "$HOME/.local/bin/codex" ] \
             || { echo "警告: Codex CLI 二进制未就绪，稍后自动重试"; FAIL=1; }
+
+          # （需要 openssl）与 sha256，二进制约 388MB 且下载易中断，失败重试。
+            for i in 1 2 3; do
+              if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+                break
+              fi
+              sleep 10
+            done
+          fi
         fi
 
         # RTK：Magpie Library 的 Codex hook 要求 RTK ≥0.50；nixpkgs 的 0.41
