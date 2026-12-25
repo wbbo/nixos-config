@@ -311,7 +311,7 @@ def normalize_codex_config() -> None:
     bili_dist = (
         HOME / ".local" / "lib" / "node_modules" / "billion-context" / "dist" / "index.js"
     )
-    bili_prefix = "http://127.0.0.1:18787/bili/"
+    bili_prefix = "http://127.0.0.1:8788/bili/"
     magpie_origins = ("http://127.0.0.1:3425", "http://localhost:3425")
 
     def unwrap_str(value):
@@ -325,7 +325,7 @@ def normalize_codex_config() -> None:
         if not isinstance(value, str):
             return None
         if value.startswith(bili_prefix) or value.startswith(
-            "http://localhost:18787/bili/"
+            "http://localhost:8788/bili/"
         ):
             return None
         for origin in magpie_origins:
@@ -481,25 +481,28 @@ PY
       done
   '';
 
-  # billion-context 共享代理（对照 wbb@10.65.4.29 的 bili.service）：Claude Code 与
-  # Codex 共用一个常驻实例，而不是由 claude-native-bootstrap hook 按会话派生
-  # 会话级代理。bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix
-  # store），故由 ConditionPathExists 等安装后再启动。若 18787 正被会话级代理
-  # 占用（本会话启动时 hook 派生的 armed 实例），先等它随会话退出再接管 ——
+  # billion-context 隔离代理（对照 wbb 本机 archlinux）：claude 常驻 8787、
+  # codex 常驻 8788，而不是由 claude-native-bootstrap hook 按会话派生会话级
+  # 代理。bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix store），
+  # 故由 ConditionPathExists 等安装后再启动。若目标端口正被会话级代理占用
+  # （本会话启动时 hook 派生的 armed 实例），先等它随会话退出再接管 ——
   # 不能杀它，否则会断掉活跃会话的模型流量；bili start 端口忙会直接失败。
-  biliDaemon = pkgs.writeShellScript "bili-shared-daemon" ''
-    set -o pipefail
-    BILI_ENTRY="$HOME/.local/lib/node_modules/billion-context/dist/index.js"
-    busy=0
-    while ${pkgs.curl}/bin/curl -fsS --max-time 1 http://127.0.0.1:18787/__bili/health >/dev/null 2>&1; do
-      if [ "$busy" = 0 ]; then
-        echo "bili: 18787 held by another instance (e.g. session-owned proxy); waiting for it to exit"
-        busy=1
-      fi
-      sleep 5
-    done
-    exec ${pkgs.nodejs}/bin/node "$BILI_ENTRY" start --host 127.0.0.1 --port 18787
-  '';
+  # 隔离逻辑（对照 wbb 本机 archlinux）：claude 走 8787、codex 走 8788，
+  # lane 区 18787+ 完全让给 omp-native extension 与 launcher 会话代理。
+  biliDaemon = port:
+    pkgs.writeShellScript "bili-daemon-${port}" ''
+      set -o pipefail
+      BILI_ENTRY="$HOME/.local/lib/node_modules/billion-context/dist/index.js"
+      busy=0
+      while ${pkgs.curl}/bin/curl -fsS --max-time 1 http://127.0.0.1:${port}/__bili/health >/dev/null 2>&1; do
+        if [ "$busy" = 0 ]; then
+          echo "bili: ${port} held by another instance (e.g. session-owned proxy); waiting for it to exit"
+          busy=1
+        fi
+        sleep 5
+      done
+      exec ${pkgs.nodejs}/bin/node "$BILI_ENTRY" start --host 127.0.0.1 --port ${port}
+    '';
 
 in
 {
@@ -573,10 +576,10 @@ in
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
           BILI_CLAUDE_UPSTREAM: "http://127.0.0.1:3425",
-          # 附着到常驻 bili.service 共享代理（对照 wbb@10.65.4.29）：user-zone 手动
+          # 附着到常驻 bili-proxy.service（8787，claude 专属）：user-zone 手动
           # 守护（unarmed）默认 own-lane 不给 lane hook 搭车，global-fallback 允许
           # 全局附着；没有守护时仍回退自行派生（远端 attachExternal 是 attach-only，
-          # 服务缺失时 ANTHROPIC_BASE_URL 指着的 18787 会直接不可用）。
+          # 服务缺失时 ANTHROPIC_BASE_URL 指着的 8787 会直接不可用）。
           BILI_NATIVE_ATTACH_POLICY: "global-fallback",
           CLAUDE_CODE_SUBAGENT_EFFORT: "max",
           CLAUDE_CODE_ATTRIBUTION_HEADER: "0",
@@ -641,6 +644,19 @@ in
       printf 'MAGPIE_WEB_KEY=%s\n' "$(${pkgs.openssl}/bin/openssl rand -hex 16)" > "$KEY_FILE"
     fi
     chmod 600 "$KEY_FILE"
+  '';
+
+  # bili 压缩守卫：requireNudge（20 轮 nudge 信用窗）+ requireRecommendation
+  # （只折 bili 推荐集合）。只拦截模型自主发起的可选折叠；溢出兜底不受影响。
+  # 幂等合并进 magpie/bili 写的 ~/.config/billion-context/billion-context.json。
+  home.activation.bili-guards = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    set -e
+    CFG="$HOME/.config/billion-context/billion-context.json"
+    mkdir -p "$(dirname "$CFG")"
+    ${pkgs.jq}/bin/jq -e . "$CFG" >/dev/null 2>&1 || printf '{"providers":{}}\n' > "$CFG"
+    ${pkgs.jq}/bin/jq '.compress.requireNudge = true | .compress.requireRecommendation = true' \
+      "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+    chmod 600 "$CFG"
   '';
 
   # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
@@ -1390,7 +1406,7 @@ PY
         # 首次启动时 magpie.service / bili.service 因二进制尚不存在而被
         # ConditionPathExists 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
         systemctl --user start magpie.service --no-block || true
-        systemctl --user start bili.service --no-block || true
+        systemctl --user start bili-proxy.service bili-proxy-codex.service --no-block || true
         # 只投影本机 Claude 设置；共享 providers/settings/library 由 S3 双向同步，
         # 不再由 timer 自动覆盖。
         if [ -x "$HOME/.local/bin/magpie" ]; then
@@ -1447,15 +1463,32 @@ PY
     Install.WantedBy = [ "default.target" ];
   };
 
-  systemd.user.services.bili = {
+  systemd.user.services.bili-proxy = {
     Unit = {
-      Description = "billion-context proxy shared by Claude Code and Codex";
+      Description = "billion-context proxy for Claude Code (user zone 8787)";
       After = [ "network.target" ];
       ConditionPathExists = "%h/.local/lib/node_modules/billion-context/dist/index.js";
     };
     Service = {
       Type = "simple";
-      ExecStart = biliDaemon;
+      ExecStart = biliDaemon "8787";
+      Restart = "always";
+      RestartSec = 3;
+      KillSignal = "SIGTERM";
+      TimeoutStopSec = 20;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  systemd.user.services.bili-proxy-codex = {
+    Unit = {
+      Description = "billion-context proxy for Codex (user zone 8788)";
+      After = [ "network.target" ];
+      ConditionPathExists = "%h/.local/lib/node_modules/billion-context/dist/index.js";
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = biliDaemon "8788";
       Restart = "always";
       RestartSec = 3;
       KillSignal = "SIGTERM";
