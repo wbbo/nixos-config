@@ -73,7 +73,7 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 | `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链）；`.omp`（omp 配置/模型/会话与登录态）；`.gitnexus` / `.lbdb` / `.agents/skills`（GitNexus 注册表、扩展缓存与 Codex 技能目录） |
 | `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成；`claudeModels` 投影 `ANTHROPIC_DEFAULT_*`、能力声明、压缩/输出、`modelPicker`（`ANTHROPIC_BASE_URL` 非空则保留原值，如 bili 代理链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425`）；统一 `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80` |
 | `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（Codex 流量走 billion-context 共享代理，常驻于 `bili.service`） |
-| `~/.omp/agent/{config.yml,models.yml}` | 由 `magpie omp <model>` 写入：`models.yml` 注册 keyless `magpie:` provider，`config.yml` 设 `modelRoles.default`；omp 只在启动时读配置，改完需重启 |
+| `~/.omp/agent/{config.yml,models.yml}` | 由 `magpie omp <model>` 写入：`models.yml` 注册 keyless `magpie:` provider，`config.yml` 设 `modelRoles.default`；`omp thinking` 由 nixos-config 固定为 `auto`（HM 激活 + `magpie-install` 尾部执行 `magpie omp thinking auto`）；omp 只在启动时读配置，改完需重启 |
 
 > 统一压缩/输出上限：Magpie 侧 `agentCompactPcts.claude=80`、`agentCompactPcts.codex=80`、
 > `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；

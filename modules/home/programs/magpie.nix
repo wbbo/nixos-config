@@ -608,6 +608,16 @@ in
     ${claudeModels} || true
   '';
 
+  # omp 主模型思考档位默认 auto（由 omp 自动分类器按任务难度选档）；
+  # 不声明时 omp 会回落到内置默认 high。由 Magpie 写入
+  # ~/.omp/agent/config.yml，`magpie omp` 在 magpie 未安装时静默跳过，
+  # 首次安装由 magpie-install 尾部补写。
+  home.activation.omp-thinking = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    if [ -x "$HOME/.local/bin/magpie" ]; then
+      "$HOME/.local/bin/magpie" omp thinking auto >/dev/null 2>&1 || true
+    fi
+  '';
+
   # 确保 Claude 标题兜底 hook 已注入 settings.json；S3 同步或另一台设备
   # 回写后由 magpie-hooks-watch / magpie-install 再次收敛。
   home.activation.claude-title-hook = lib.hm.dag.entryAfter [ "claude-settings" ] ''
@@ -1385,6 +1395,10 @@ PY
         # 不再由 timer 自动覆盖。
         if [ -x "$HOME/.local/bin/magpie" ]; then
           ${claudeModels} || echo "警告: Claude 本机设置投影失败（稍后由 watcher 重试）"
+          # omp 思考档位固定 auto（自动分类器选档），放在 S3 同步之后收敛，
+          # 避免同步回写把本机档位改回其他值。
+          "$HOME/.local/bin/magpie" omp thinking auto >/dev/null 2>&1 \
+            || echo "警告: omp thinking 投影失败（稍后重试）"
         fi
         # S3 首次同步或 Library 回写可能把 Windows bili hooks 再写进本机
         # agent 配置；claudeModels 也会整文件重写 settings.json，因此收尾再收敛一次。
