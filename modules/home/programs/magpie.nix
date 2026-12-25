@@ -535,6 +535,11 @@ in
 
   '';
 
+  # 首次安装由 magpie-install 尾部补写。
+    if [ -x "$HOME/.local/bin/magpie" ]; then
+    fi
+  '';
+
   # 回写后由 magpie-hooks-watch / magpie-install 再次收敛。
     ${hookProjector} || true
   '';
@@ -1228,6 +1233,7 @@ PY
         systemctl --user start bili.service --no-block || true
         # 不再由 timer 自动覆盖。
         if [ -x "$HOME/.local/bin/magpie" ]; then
+          # 避免同步回写把本机档位改回其他值。
         fi
         # S3 首次同步或 Library 回写可能把 Windows bili hooks 再写进本机
         ${hookProjector} || true
