@@ -773,6 +773,27 @@ PY
     Install.WantedBy = [ "default.target" ];
   };
 
+  # 每次 HM 激活（新代际）末尾重跑工具补装/自检服务。
+  # 为什么放 HM 激活而不是 NixOS activation 的 `systemctl --user --machine`：
+  # 1) NixOS 激活先于 switch-to-configuration，HM unit 软链仍指向旧代际，
+  #    在那里 start magpie-install 跑的是旧脚本（新加的检测要等下一轮 timer）；
+  # 2) switch 窗口内 `--user --machine` 可能整段不可达（实测 30s 轮询超时被静默
+  #    跳过，2026-12-25 omp 未检测到即此因）。
+  # HM 激活此时已通过 reloadSystemd 连上用户 manager，且单元软链已是新代际；
+  # 复用 HM 自身的 XDG_RUNTIME_DIR 兜底调 systemctl --user。claude-onboard /
+  # nvm-install 轻量重启（已装秒退），magpie-install 下载类只异步 start（不
+  # restart，避免打断正在跑的补装；也不阻塞 HM 5 分钟激活上限）。
+  home.activation.triggerToolInstallers = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
+    _tool_sd_status=$(env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+      ${pkgs.systemd}/bin/systemctl --user is-system-running 2>/dev/null || true)
+    if [ "$_tool_sd_status" = running ] || [ "$_tool_sd_status" = degraded ]; then
+      env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+        ${pkgs.systemd}/bin/systemctl --user restart --no-block claude-onboard.service nvm-install.service || true
+      env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+        ${pkgs.systemd}/bin/systemctl --user start --no-block magpie-install.service || true
+    fi
+  '';
+
   systemd.user.services.magpie-install = {
     Unit = {
       Description = "后台补装 magpie / Claude / Codex / omp，并配置 S3 同步";
