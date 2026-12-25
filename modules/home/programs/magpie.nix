@@ -775,7 +775,7 @@ PY
 
   systemd.user.services.magpie-install = {
     Unit = {
-      Description = "后台补装 magpie / Claude / Codex，并配置 S3 同步";
+      Description = "后台补装 magpie / Claude / Codex / omp，并配置 S3 同步";
       # 正在运行的补装任务不参与 Home Manager 的 sd-switch 切换：
       # 该 oneshot 最长可跑 20 分钟，sd-switch 默认只等 120 秒，
       # 重启它会让 rebuild 在 post-reload 阶段超时退出码 4。
@@ -824,9 +824,15 @@ PY
         fi
         [ "$CODEX_OK" = 1 ] || NEED=1
 
+        OMP_OK=0
+        if [ -x "$HOME/.local/bin/omp" ] && "$HOME/.local/bin/omp" --version >/dev/null 2>&1; then
+          OMP_OK=1
+        fi
+        [ "$OMP_OK" = 1 ] || NEED=1
+
         if [ "$NEED" = 1 ]; then
 
-          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:${pkgs.gawk}/bin:${pkgs.gnutar}/bin:${pkgs.gzip}/bin:${pkgs.curl}/bin:${pkgs.jq}/bin:${pkgs.zstd}/bin:$PATH"
+          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:${pkgs.gawk}/bin:${pkgs.gnutar}/bin:${pkgs.gzip}/bin:${pkgs.curl}/bin:${pkgs.jq}/bin:${pkgs.zstd}/bin:${pkgs.openssl}/bin:$PATH"
           export CODEX_NON_INTERACTIVE=true
           echo "==> 后台补装 magpie（官方 install.sh）"
           echo "--- HOME=$HOME"; ls -la "$HOME/.local/bin/" 2>/dev/null | head -5 || true
@@ -884,6 +890,28 @@ PY
           fi
           [ -x "$HOME/.local/bin/codex" ] \
             || { echo "警告: Codex CLI 二进制未就绪，稍后自动重试"; FAIL=1; }
+
+          # omp（oh-my-pi）：Magpie 原生支持该 agent（magpie omp <model> 写
+          # ~/.omp/agent/models.yml），安装沿用官方安装器。脚本校验发布签名
+          # （需要 openssl）与 sha256，二进制约 388MB 且下载易中断，失败重试。
+          if [ "$OMP_OK" = 0 ]; then
+            rm -f "$HOME/.local/bin/omp"
+            echo "==> 补装 omp（oh-my-pi 官方安装器）"
+            OMP_INSTALLED=0
+            for i in 1 2 3; do
+              if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+                https://omp.sh/install | ${pkgs.coreutils}/bin/timeout 900 ${pkgs.bash}/bin/bash; then
+                OMP_INSTALLED=1
+                break
+              fi
+              echo "警告: omp 安装第 $i 次失败，稍后重试"
+              sleep 10
+            done
+            [ "$OMP_INSTALLED" = 1 ] \
+              || { echo "警告: 由 Magpie 安装服务补装 omp 失败，稍后自动重试（journalctl --user -u magpie-install）"; FAIL=1; }
+          fi
+          [ -x "$HOME/.local/bin/omp" ] \
+            || { echo "警告: omp 二进制未就绪，稍后自动重试"; FAIL=1; }
         fi
 
         # RTK：Magpie Library 的 Codex hook 要求 RTK ≥0.50；nixpkgs 的 0.41

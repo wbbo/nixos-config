@@ -57,12 +57,13 @@
       # 不可重建, 重装/回滚必须保留。迁移要点: 先 cp -a 现有内容到
       # /persist/home/<user>/Documents 再 rebuild (挂载后 @root 侧副本被遮蔽)。
       "Documents"
-      # 脚本安装工具 (claude/codex/magpie): 二进制 + 版本目录 + codex 登录态。
+      # 脚本安装工具 (claude/codex/omp/magpie): 二进制 + 版本目录 + 登录态。
       # 重装(@root 重建)后保留, 补装用户服务"缺失才下载"不再触发, 消除下载依赖;
       # .claude 配置目录在上面已持久化。
       ".local/bin"
       ".local/share/claude"
       ".codex"
+      ".omp"
       # magpie 配置、provider、用量、日志与库数据
       ".config/magpie"
       ".cache/magpie"

@@ -19,6 +19,7 @@
 | Claude Code | **lead**：Agent Teams 协调、`TeamCreate`/`Agent`/`SendMessage`、状态行 | Magpie 安装服务补装到 `~/.local/bin/claude` |
 | claude-anyteam 0.8.4 | spawn shim + 外部 CLI adapter（Codex App Server / `codex exec`） | `uv tool install` → `~/.local/share/uv/tools/claude-anyteam`，10 个软链在 `~/.local/bin` |
 | Codex CLI 0.180.0 | `codex-*` teammate 的真实后端，走 `codex app-server` | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`） |
+| omp（oh-my-pi） | 终端 Coding Agent（Pi 分支），默认即 yolo 审批模式；由 Magpie 原生支持（`magpie omp <model>` 写 `~/.omp/agent/models.yml` + `config.yml` 的 `modelRoles.default`） | `magpie-install.service` 用官方安装器 `https://omp.sh/install` 补装到 `~/.local/bin/omp`（校验发布签名需 `openssl`，~388MB）；`~/.omp` 已进 impermanence |
 | tmux | `teammateMode="tmux"` 给 teammate 开独立 pane | `home.packages`（需 `./build.sh` 后才进 PATH） |
 | agent-statusbar skill | Claude/Codex 状态行（含 `magpie statusline` 路由模型+额度） | Magpie Library：`~/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js`（Claude `statusLine` 直指，不经 skill-router） |
 | claude-anyteam skill | anyteam 操作/诊断手册（本机 0.8.4 能力边界与流程） | Magpie Library：`~/.config/magpie/library/skills/claude-anyteam`（经 `magpie-skills` 路由 / Codex `~/.codex/skills` 软链） |
@@ -67,11 +68,12 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 | 文件 | 内容 |
 |---|---|
-| `modules/home/programs/magpie.nix` | `anyteamShim`；`anyteamCompat`（Claude 2.1.x team 配置兼容补丁）；`atlassianMcp`（经 `home.file` 装到 `~/.local/bin/mcp-atlassian-local`，供 `magpie library mcp here` 本机覆盖）；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80`、`CLAUDE_ANYTEAM_*_BINARY`、`$schema`、`permissions.deny`；`claudeModels` 只投影本机 `~/.claude/settings.json`（含 `CLAUDE_CODE_MODEL_CAPABILITIES`、压缩/输出、`modelPicker`）；`codex-settings` 写 `features.async_compaction.model_async_compact_threshold_percent=80`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段、MCP `here` 本机覆盖与 GitNexus 安装/初始化段 |
+| `modules/home/programs/magpie.nix` | `anyteamShim`；`anyteamCompat`（Claude 2.1.x team 配置兼容补丁）；`atlassianMcp`（经 `home.file` 装到 `~/.local/bin/mcp-atlassian-local`，供 `magpie library mcp here` 本机覆盖）；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80`、`CLAUDE_ANYTEAM_*_BINARY`、`$schema`、`permissions.deny`；`claudeModels` 只投影本机 `~/.claude/settings.json`（含 `CLAUDE_CODE_MODEL_CAPABILITIES`、压缩/输出、`modelPicker`）；`codex-settings` 写 `features.async_compaction.model_async_compact_threshold_percent=80`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段、MCP `here` 本机覆盖、GitNexus 安装/初始化段与 omp 官方安装器补装段 |
 | `modules/home/programs/claude-title-hook.py` | Claude 终端标签兜底：`/goal`、AI 标题失败、恢复无标题旧会话时把标题设为会话名（已有 AI/自定义标题不干预） |
-| `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链）；`.gitnexus` / `.lbdb` / `.agents/skills`（GitNexus 注册表、扩展缓存与 Codex 技能目录） |
+| `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链）；`.omp`（omp 配置/模型/会话与登录态）；`.gitnexus` / `.lbdb` / `.agents/skills`（GitNexus 注册表、扩展缓存与 Codex 技能目录） |
 | `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成；`claudeModels` 投影 `ANTHROPIC_DEFAULT_*`、能力声明、压缩/输出、`modelPicker`（`ANTHROPIC_BASE_URL` 非空则保留原值，如 bili 代理链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425`）；统一 `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80` |
 | `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（Codex 流量走 billion-context 共享代理，常驻于 `bili.service`） |
+| `~/.omp/agent/{config.yml,models.yml}` | 由 `magpie omp <model>` 写入：`models.yml` 注册 keyless `magpie:` provider，`config.yml` 设 `modelRoles.default`；omp 只在启动时读配置，改完需重启 |
 
 > 统一压缩/输出上限：Magpie 侧 `agentCompactPcts.claude=80`、`agentCompactPcts.codex=80`、
 > `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；

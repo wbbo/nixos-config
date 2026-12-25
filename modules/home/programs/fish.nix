@@ -68,6 +68,7 @@ in {
       top = "TERM=topm LANG=C command top";
       claude = "claude --dangerously-skip-permissions";
       codex = "codex --yolo";
+      omp = "omp --yolo";
       mp = "magpie";
     };
 

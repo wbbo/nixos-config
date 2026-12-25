@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-本仓库是个人单主机 **NixOS 26.11 Flakes** 桌面配置：Niri + Noctalia Shell，btrfs 子卷由 disko 声明式管理，secrets 用 sops-nix + SSH host key 加密，并集成 Magpie / Claude Code / Codex 等 AI Coding 工具。
+本仓库是个人单主机 **NixOS 26.11 Flakes** 桌面配置：Niri + Noctalia Shell，btrfs 子卷由 disko 声明式管理，secrets 用 sops-nix + SSH host key 加密，并集成 Magpie / Claude Code / Codex / omp 等 AI Coding 工具。
 
 ## Project Structure & Module Organization
 
@@ -45,4 +45,4 @@
 - `.gitignore` 采用白名单模式，新增文件类型需显式用 `!` 放行。
 - 修改 `hosts/default/disks.nix` 会影响分区/swapfile 布局；`resume_offset` 等休眠参数由脚本自动注入与还原。
 - 额外数据盘不写进 `disks.nix`（安装会把它一起格式化）：独立 btrfs 盘 `LABEL=data*` 由 `modules/nixos/data-disk.nix` 自动挂到 `/persist/extra/<LABEL>`，新盘 `mkfs.btrfs -L data2` 即可动态接入；要迁家目录用 `dataDisk.dirs`（该目录不再受 snapper 快照保护）。
-- Magpie / Claude Code / Codex / GitNexus 等非 Nix 打包工具由 `magpie-install.service` 补装，细节见 `doc/ai-coding.md`。
+- Magpie / Claude Code / Codex / omp / GitNexus 等非 Nix 打包工具由 `magpie-install.service` 补装，细节见 `doc/ai-coding.md`。
