@@ -201,7 +201,9 @@ Home Manager 激活、`magpie-install` 末尾、`magpie-hooks-watch` 监听 `~/.
 
 **双向同步边界**：`magpie s3` 保持双向同步（`sync.json` 有 `agents: true`、无 `followServer`，
 网关每 3 分钟自动同步），共享的 `providers.json` / `settings.json` / `library.json` /
-`billion-context.json` 以 S3 两端最新为准；本机后台不再自动删组或改写共享 Library。
+`billion-context.json` 以 S3 两端最新为准；本机仅在 `bili-guards`（HM 激活、`magpie-install`
+收尾、`magpie-hooks-watch` 监听该文件变化）幂等收敛 `compress.requireNudge` /
+`compress.requireRecommendation`，其余内容不改写，也不自动删组或改写共享 Library。
 跨平台 MCP 命令差异用 `magpie library mcp here <name> ...` 固定在本机（与 `shared` 字段分离，
 不会被 S3 覆盖其他设备）；**不要**用 `magpie library mcp set <name> env=...` 改共享 env。
 `magpie-install` 仅在 `command/args` 缺失或不匹配时幂等维护本机 `bili` / `atlassian` 的 `here`
@@ -276,7 +278,8 @@ Home Manager 激活、`magpie-install` 末尾、`magpie-hooks-watch` 监听 `~/.
   单个 `magpie-skills` 路由（`~/.config/magpie/skill-router/<hash>`，hash 随 skill 内容变化），
   旧路径 `~/.claude/skills/agent-setup/...` 已不存在；脚本缺失会让状态行静默空白。
   Magpie 0.1.7712 已将 library skill 从 `agent-statusbar` 重命名为 `agent-setup`；
-  `claude-settings` 激活时优先解析 `agent-setup` 并兼容其他 skill 目录中的同名脚本；
+  `claude-settings` 激活时优先解析 `agent-setup`，兼容其他 skill 目录中的同名脚本，
+  多个残留目录时取最新 mtime 的脚本；脚本都不存在时保留已有 `statusLine` 不覆盖。
   `hookProjector`（`magpie-install` 定时任务与 `~/.claude/settings.json` 变更触发）也会
   重新解析脚本路径并修正 `statusLine.command`，因此 Magpie 自更新改名后无需重建即可自愈。
   S3 同步有权覆盖本地 Library（`magpie s3 preview` 可预览）——改 skill 后注意同步方向。
@@ -300,22 +303,29 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
 ## 十、bili 隔离代理（2026-12-26 拆分，Claude 8787 / Codex 8788，对照 wbb@10.65.4.29）
 
 - `systemd.user.services.bili-proxy`（Claude）与 `bili-proxy-codex`（Codex）：
-  `modules/home/programs/magpie.nix` 的 `biliDaemon <port>` 包装脚本分别常驻
+  `modules/home/programs/magpie.nix` 的 `biliDaemon <port> <lane>` 包装脚本分别常驻
   `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1
   --port 8787|8788`（`Restart=always`），不再共用 18787；18787+ 让给 omp-native
-  extension 与 launcher 会话代理。`ConditionPathExists` 等 `magpie-install` 装好 bili 后才启动，
-  `magpie-install` 末尾与 HM 激活也会
+  extension 与 launcher 会话代理。同时每个常驻服务通过 `BILI_SESSIONS_DIR` 隔离状态目录：
+  8787 用 `~/.local/share/billion-context/sessions-claude`，8788 用
+  `~/.local/share/billion-context/sessions-codex`，默认 `sessions` 目录留给 omp lane
+  会话代理。bili 官方要求每个 `index.db` 只保留一个长期写入者；此前与 18787+/默认目录共写
+  时 8787 启动扫描 790 MiB 共享库会触发 split-brain/`verifyDrift`，实测常驻 RSS 约 2.4 GiB。
+  检查隔离后的会话需显式设置 `BILI_SESSIONS_DIR=...`。`ConditionPathExists` 等
+  `magpie-install` 装好 bili 后才启动，`magpie-install` 末尾与 HM 激活也会
   `systemctl --user start bili-proxy.service bili-proxy-codex.service`；HM 激活末尾的
   `cleanupLegacyBiliUnit` 会停止并删除旧版遗留的 `bili.service` 软链。启动前若目标端口被
-  会话级代理（claude native hook 按会话派生的 armed 实例）占用，包装脚本轮询该端口的
-  `/__bili/health` 等其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量。
+  会话级代理（claude native hook 按会话派生的 armed 实例）占用，包装脚本用 TCP 连接探测端口
+  是否仍被监听，等待其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量；不用
+  `/__bili/health` 是因为负载高时健康接口可能超过 1s 不响应，误判会触发 `EADDRINUSE` 重启循环。
 - `claude-settings` 的 env 写 `BILI_CLAUDE_UPSTREAM=http://127.0.0.1:3425` 与
   `BILI_NATIVE_ATTACH_POLICY=global-fallback`，`ANTHROPIC_BASE_URL` 保持为
   `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`：让 SessionStart 的
   `claude-native-bootstrap` hook 附着到常驻 `bili-proxy`（unarmed user-zone 守护在默认
   own-lane 下不被 lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的
   `native.attachExternal`（attach-only，守护缺失时固定 8787 的 `ANTHROPIC_BASE_URL`
-  会直接不可用），也不改随 S3 同步的 `~/.config/billion-context/billion-context.json`。
+  会直接不可用）；`biliDaemon` 本身不改随 S3 同步的 `~/.config/billion-context/billion-context.json`，
+  仅由 `bili-guards` 幂等收敛两个压缩守卫字段。
 - Codex 也走独立 bili：`hookProjector` 的 `normalize_codex_config()` 在 bili 已安装时把
   `openai_base_url` 与 `[model_providers.magpie].base_url` 的 `http://127.0.0.1:3425/...`
   幂等改写为 `http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...`（`hookWatch` 监听
@@ -329,9 +339,11 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
 - `claudeModels` 仅对 `~/.claude/settings.json` 做 jq 原子投影（不调用 `magpie provider on` /
   `group rm` / `claude` / `visible claude all`），不删共享路由组、不改共享
   `providers.json` / `settings.json` / `library.json`；两分组与 `/model` 菜单为一次性手动收敛。
-- `biliSync` 已删除：`~/.config/billion-context/billion-context.json` 属于 Magpie Library，
-  随 S3 双向同步，本机不再自动改写。`hookWatch` 只监听 `~/.claude` / `~/.codex` 下的本机
-  agent 配置。
+- 共享的 `providers.json` / `settings.json` / `library.json` /
+  `billion-context.json` 以 S3 两端最新为准；`biliSync` 已删除，本机仅在 `bili-guards`
+  （HM 激活、`magpie-install` 收尾、`magpie-hooks-watch` 监听该文件变化）幂等收敛
+  `compress.requireNudge` / `compress.requireRecommendation`，其余内容不再自动改写。
+- `hookWatch` 监听 `~/.claude` / `~/.codex` / `~/.config/billion-context` 下的本机配置。
 - MCP 跨平台差异用 `magpie library mcp here <name> <command...>` 固定在本机 `command/args`
   （与 `shared` 分开存储，S3 对比后者，不会覆盖其他设备）；**不要**用
   `magpie library mcp set <name> env=...` 改共享 env。`magpie-install` 仅在 `command/args`

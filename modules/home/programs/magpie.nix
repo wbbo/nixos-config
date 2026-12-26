@@ -207,10 +207,13 @@ def resolve_statusline() -> Path | None:
     preferred = skills / "agent-setup" / "scripts" / "statusline-both.js"
     if preferred.is_file():
         return preferred
-    for candidate in sorted(skills.glob("*/scripts/statusline-both.js")):
-        if candidate.is_file():
-            return candidate
-    return None
+    candidates = [
+        candidate
+        for candidate in skills.glob("*/scripts/statusline-both.js")
+        if candidate.is_file()
+    ]
+    # 多个重命名残留目录时选最新脚本，避免按字典序回退到旧版本。
+    return max(candidates, key=lambda p: (p.stat().st_mtime_ns, str(p))) if candidates else None
 
 
 def ensure_claude_statusline(doc: dict) -> bool:
@@ -491,16 +494,36 @@ PY
     mv "$CFG.tmp.$$" "$CFG"
   '';
 
+  biliGuards = pkgs.writeShellScript "bili-guards" ''
+    set -euo pipefail
+    CFG="$HOME/.config/billion-context/billion-context.json"
+    ${pkgs.coreutils}/bin/mkdir -p "$(${pkgs.coreutils}/bin/dirname "$CFG")"
+    if ! ${pkgs.jq}/bin/jq -e . "$CFG" >/dev/null 2>&1; then
+      printf '{"providers":{}}\n' > "$CFG"
+    fi
+    TMP="$CFG.tmp.$$"
+    ${pkgs.jq}/bin/jq '.compress.requireNudge = true | .compress.requireRecommendation = true' "$CFG" > "$TMP"
+    if ${pkgs.diffutils}/bin/cmp -s "$TMP" "$CFG"; then
+      ${pkgs.coreutils}/bin/rm -f "$TMP"
+    else
+      ${pkgs.coreutils}/bin/chmod --reference="$CFG" "$TMP" 2>/dev/null || ${pkgs.coreutils}/bin/chmod 600 "$TMP"
+      ${pkgs.coreutils}/bin/mv "$TMP" "$CFG"
+    fi
+    ${pkgs.coreutils}/bin/chmod 600 "$CFG"
+  '';
   hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
     set -o pipefail
     ${hookProjector}
     ${claudeModels}
+    ${biliGuards}
+    ${pkgs.coreutils}/bin/mkdir -p "$HOME/.config/billion-context"
     ${pkgs.inotify-tools}/bin/inotifywait -m \
       -e close_write,move,create --format '%w%f' \
-      "$HOME" "$HOME/.claude" "$HOME/.codex" |
+      "$HOME" "$HOME/.claude" "$HOME/.codex" "$HOME/.config/billion-context" |
       while IFS= read -r file; do
         case "$file" in
           */.claude.json|*/.claude/settings.json|*/.claude/hooks.json|*/.codex/hooks.json|*/.codex/config.toml) ${hookProjector} ;;
+          */billion-context/billion-context.json) ${biliGuards} || true ;;
         esac
         case "$file" in
           */.claude/settings.json) ${claudeModels} || true ;;
@@ -516,12 +539,20 @@ PY
   # 不能杀它，否则会断掉活跃会话的模型流量；bili start 端口忙会直接失败。
   # 隔离逻辑（对照 wbb 本机 archlinux）：claude 走 8787、codex 走 8788，
   # lane 区 18787+ 完全让给 omp-native extension 与 launcher 会话代理。
-  biliDaemon = port:
+  # 每个常驻服务使用独立 sessions 目录：bili 官方要求每个 index.db 只有一个
+  # 长期写入者；与 omp lane (18787+) 共用默认目录时 8787 启动扫描 790MB 共享库
+  # 会触发 split-brain/verifyDrift（实测 RSS 2.4GB）。默认目录保留给 omp lane。
+  biliDaemon = port: lane:
     pkgs.writeShellScript "bili-daemon-${port}" ''
       set -o pipefail
+      export BILI_SESSIONS_DIR="$HOME/.local/share/billion-context/sessions-${lane}"
+      ${pkgs.coreutils}/bin/mkdir -p "$BILI_SESSIONS_DIR"
       BILI_ENTRY="$HOME/.local/lib/node_modules/billion-context/dist/index.js"
       busy=0
-      while ${pkgs.curl}/bin/curl -fsS --max-time 1 http://127.0.0.1:${port}/__bili/health >/dev/null 2>&1; do
+      # 用 TCP 连接判断端口是否仍被监听，而不是 /__bili/health：bili 负载高时
+      # 健康接口可能超过 1s 才响应（实测 8787 在 2s 超时下失败），误判端口空闲会
+      # 直接 exec 出 EADDRINUSE，随后 Restart=always 每 3s 重启一次。
+      while ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/${port}' 2>/dev/null; do
         if [ "$busy" = 0 ]; then
           echo "bili: ${port} held by another instance (e.g. session-owned proxy); waiting for it to exit"
           busy=1
@@ -562,13 +593,16 @@ in
       printf '{}\n' > "$CFG"
     fi
     # Magpie 0.1.7712 将 library skill 从 agent-statusbar 重命名为 agent-setup；
-    # 优先取新路径，同时兼容后续 skill 目录改名。
-    statusline="$HOME/.config/magpie/library/skills/agent-setup/scripts/statusline-both.js"
-    if [ ! -f "$statusline" ]; then
+    # 优先取新路径；兼容后续改名，多个残留目录时取最新脚本；都不存在时保留现有 statusLine。
+    statusline=""
+    preferred="$HOME/.config/magpie/library/skills/agent-setup/scripts/statusline-both.js"
+    if [ -f "$preferred" ]; then
+      statusline="$preferred"
+    else
       for candidate in "$HOME"/.config/magpie/library/skills/*/scripts/statusline-both.js; do
-        if [ -f "$candidate" ]; then
+        [ -f "$candidate" ] || continue
+        if [ -z "$statusline" ] || [ "$candidate" -nt "$statusline" ]; then
           statusline="$candidate"
-          break
         fi
       done
     fi
@@ -605,11 +639,13 @@ in
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
       # 直指 Magpie Library 源目录：新版 skill-router 把 ~/.claude/skills 收敛为单个
       # magpie-skills 路由（content-hash 目录名，会变），不再有 ~/.claude/skills/<skill> 软链。
-      | .statusLine = {
-          type: "command",
-          command: ("node " + $statusline),
-          refreshInterval: 5
-        }
+      | if $statusline == "" then . else
+          .statusLine = {
+            type: "command",
+            command: ("node " + $statusline),
+            refreshInterval: 5
+          }
+        end
       | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL) else . end
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
@@ -686,15 +722,10 @@ in
 
   # bili 压缩守卫：requireNudge（20 轮 nudge 信用窗）+ requireRecommendation
   # （只折 bili 推荐集合）。只拦截模型自主发起的可选折叠；溢出兜底不受影响。
-  # 幂等合并进 magpie/bili 写的 ~/.config/billion-context/billion-context.json。
+  # 幂等合并进 magpie/bili 写的 ~/.config/billion-context/billion-context.json；
+  # HM 激活、magpie-install 收尾与 hookWatch 监听变化时都会收敛，避免 S3 回写覆盖。
   home.activation.bili-guards = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    set -e
-    CFG="$HOME/.config/billion-context/billion-context.json"
-    mkdir -p "$(dirname "$CFG")"
-    ${pkgs.jq}/bin/jq -e . "$CFG" >/dev/null 2>&1 || printf '{"providers":{}}\n' > "$CFG"
-    ${pkgs.jq}/bin/jq '.compress.requireNudge = true | .compress.requireRecommendation = true' \
-      "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-    chmod 600 "$CFG"
+    ${biliGuards}
   '';
 
   # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
@@ -1479,6 +1510,8 @@ PY
         # S3 首次同步或 Library 回写可能把 Windows bili hooks 再写进本机
         # agent 配置；claudeModels 也会整文件重写 settings.json，因此收尾再收敛一次。
         ${hookProjector} || true
+        # S3 同步可能回写 billion-context.json；hookWatch 也会监听该文件变化收敛。
+        ${biliGuards} || echo "警告: bili 压缩守卫投影失败（稍后由 watcher 重试）"
         systemctl --user start claude-onboard.service --no-block || true
         if [ "$FAIL" = 1 ]; then
           sleep 30
@@ -1531,7 +1564,7 @@ PY
     };
     Service = {
       Type = "simple";
-      ExecStart = biliDaemon "8787";
+      ExecStart = biliDaemon "8787" "claude";
       Restart = "always";
       RestartSec = 3;
       KillSignal = "SIGTERM";
@@ -1548,7 +1581,7 @@ PY
     };
     Service = {
       Type = "simple";
-      ExecStart = biliDaemon "8788";
+      ExecStart = biliDaemon "8788" "codex";
       Restart = "always";
       RestartSec = 3;
       KillSignal = "SIGTERM";
