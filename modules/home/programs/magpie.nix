@@ -231,6 +231,26 @@ def ensure_claude_statusline(doc: dict) -> bool:
     return True
 
 
+def ensure_claude_bili_url(doc: dict) -> bool:
+    env = doc.get("env")
+    if not isinstance(env, dict):
+        return False
+    url = env.get("ANTHROPIC_BASE_URL")
+    if not isinstance(url, str):
+        return False
+    # 隔离架构约定 Claude 模型流量走常驻 bili-proxy（8787）；18787/18788 是
+    # omp lane/会话代理。只收敛这两个旧 lane，不碰其他上游（直连/远端代理）。
+    if not re.fullmatch(
+        r"http://127\.0\.0\.1:(18787|18788)/bili/http://127\.0\.0\.1:3425", url
+    ):
+        return False
+    desired = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
+    if url == desired:
+        return False
+    env["ANTHROPIC_BASE_URL"] = desired
+    return True
+
+
 def normalize_claude() -> None:
     path = HOME / ".claude" / "settings.json"
     if not path.exists():
@@ -245,6 +265,7 @@ def normalize_claude() -> None:
     if not isinstance(doc, dict):
         return
     changed = prune_windows_hooks(doc)
+    changed = ensure_claude_bili_url(doc) or changed
     changed = ensure_claude_statusline(doc) or changed
     changed = ensure_claude_title_hook(doc) or changed
     if not changed:
@@ -584,6 +605,9 @@ in
   # 只合并 Magpie 不管理的 Claude Code 稳定设置；不覆盖 model/env 路由字段或
   # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
   home.activation.claude-settings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    # 激活脚本是平铺的 set -eu；子 shell 隔离 exit，避免异常分支提前结束
+    # 整个 HM 激活，导致 current-home gcroot 与后续钩子被跳过。
+    (
     set -e
     CFG="$HOME/.claude/settings.json"
     mkdir -p "$(dirname "$CFG")"
@@ -637,6 +661,12 @@ in
               "Bash(git reset --hard*)"
             ]) | unique))
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
+      # 隔离架构约定 Claude 模型流量走常驻 bili-proxy（8787）；只把 18787/18788
+      # 旧 lane 收敛回 8787，不碰其他上游（直连/远端代理）。
+      | if ((.env.ANTHROPIC_BASE_URL // "")
+            | test("^http://127\\.0\\.0\\.1:(18787|18788)/bili/http://127\\.0\\.0\\.1:3425$"))
+        then .env.ANTHROPIC_BASE_URL = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
+        else . end
       # 直指 Magpie Library 源目录：新版 skill-router 把 ~/.claude/skills 收敛为单个
       # magpie-skills 路由（content-hash 目录名，会变），不再有 ~/.claude/skills/<skill> 软链。
       | if $statusline == "" then . else
@@ -678,6 +708,7 @@ in
     ${pkgs.jq}/bin/jq -e . "$CFG.tmp.$$" >/dev/null 2>&1 || { rm -f "$CFG.tmp.$$"; exit 1; }
     chmod --reference="$CFG" "$CFG.tmp.$$" 2>/dev/null || chmod 600 "$CFG.tmp.$$"
     mv "$CFG.tmp.$$" "$CFG"
+    )
   '';
 
   # 每次 switch 后也收敛一次；只投影本机 ~/.claude/settings.json。
@@ -741,6 +772,7 @@ from pathlib import Path
 import tempfile
 import tomlkit
 
+HOME = Path.home()
 path = Path(sys.argv[1])
 if path.exists():
     raw = path.read_bytes()
