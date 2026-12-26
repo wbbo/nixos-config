@@ -213,6 +213,23 @@ def resolve_statusline() -> Path | None:
     return True
 
 
+    env = doc.get("env")
+    if not isinstance(env, dict):
+        return False
+    url = env.get("ANTHROPIC_BASE_URL")
+    if not isinstance(url, str):
+        return False
+    if not re.fullmatch(
+        r"http://127\.0\.0\.1:(18787|18788)/bili/http://127\.0\.0\.1:3425", url
+    ):
+        return False
+    desired = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
+    if url == desired:
+        return False
+    env["ANTHROPIC_BASE_URL"] = desired
+    return True
+
+
     if not path.exists():
         return
     raw = path.read_bytes()
@@ -526,6 +543,9 @@ in
   # 将标题设为会话名（已有 AI/自定义标题不干预）。
 
   # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
+    # 激活脚本是平铺的 set -eu；子 shell 隔离 exit，避免异常分支提前结束
+    # 整个 HM 激活，导致 current-home gcroot 与后续钩子被跳过。
+    (
     set -e
     mkdir -p "$(dirname "$CFG")"
     if [ -f "$CFG" ]; then
@@ -576,6 +596,11 @@ in
               "Bash(git reset --hard*)"
             ]) | unique))
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
+      # 旧 lane 收敛回 8787，不碰其他上游（直连/远端代理）。
+      | if ((.env.ANTHROPIC_BASE_URL // "")
+            | test("^http://127\\.0\\.0\\.1:(18787|18788)/bili/http://127\\.0\\.0\\.1:3425$"))
+        then .env.ANTHROPIC_BASE_URL = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
+        else . end
       | if $statusline == "" then . else
           .statusLine = {
             type: "command",
@@ -601,6 +626,7 @@ in
     ${pkgs.jq}/bin/jq -e . "$CFG.tmp.$$" >/dev/null 2>&1 || { rm -f "$CFG.tmp.$$"; exit 1; }
     chmod --reference="$CFG" "$CFG.tmp.$$" 2>/dev/null || chmod 600 "$CFG.tmp.$$"
     mv "$CFG.tmp.$$" "$CFG"
+    )
   '';
 
   '';
@@ -652,6 +678,7 @@ from pathlib import Path
 import tempfile
 import tomlkit
 
+HOME = Path.home()
 path = Path(sys.argv[1])
 if path.exists():
     raw = path.read_bytes()

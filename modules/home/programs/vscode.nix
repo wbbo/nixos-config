@@ -110,6 +110,9 @@ in {
   home.packages = [ winc ];
 
   home.activation.winc-settings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    # HM 激活脚本是平铺的 set -eu；用子 shell 隔离 exit/trap，避免命中
+    # “无需改动”分支时 exit 0 终止整个激活并跳过 current-home gcroot 更新。
+    (
     set -e
     ${lib.optionalString (persistDir != null) ''
       CFG=${lib.escapeShellArg "${persistDir}/config.json"}
@@ -141,5 +144,6 @@ in {
     chmod --reference="$CFG" "$TMP" 2>/dev/null || chmod 600 "$TMP"
     mv "$TMP" "$CFG"
     trap - EXIT
+    )
   '';
 }
