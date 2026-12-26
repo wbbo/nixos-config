@@ -71,7 +71,7 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 | `modules/home/programs/magpie.nix` | `anyteamShim`；`anyteamCompat`（Claude 2.1.x team 配置兼容补丁）；`atlassianMcp`（经 `home.file` 装到 `~/.local/bin/mcp-atlassian-local`，供 `magpie library mcp here` 本机覆盖）；`home.packages = [ bubblewrap tmux ]`；`claude-settings` 钩子写 `teammateMode`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`、`CLAUDE_CODE_TEAMMATE_COMMAND`、`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80`、`CLAUDE_ANYTEAM_*_BINARY`、`$schema`、`permissions.deny`；`claudeModels` 只投影本机 `~/.claude/settings.json`（含 `CLAUDE_CODE_MODEL_CAPABILITIES`、压缩/输出、`modelPicker`）；`codex-settings` 写 `features.async_compaction.model_async_compact_threshold_percent=80`；`hookProjector` 注入终端标题兜底 hook；`magpie-install` 的 uv 安装段、MCP `here` 本机覆盖、GitNexus 安装/初始化段与 omp 官方安装器补装段 |
 | `modules/home/programs/claude-title-hook.py` | Claude 终端标签兜底：`/goal`、AI 标题失败、恢复无标题旧会话时把标题设为会话名（已有 AI/自定义标题不干预） |
 | `modules/home/persist.nix` | `.local/share/uv`（anyteam venv 与依赖；`~/.local/bin` 只是软链）；`.omp`（omp 配置/模型/会话与登录态）；`.gitnexus` / `.lbdb` / `.agents/skills`（GitNexus 注册表、扩展缓存与 Codex 技能目录） |
-| `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成；`claudeModels` 投影 `ANTHROPIC_DEFAULT_*`、能力声明、压缩/输出、`modelPicker`（`ANTHROPIC_BASE_URL` 非空则保留原值，如 bili 代理链 `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`）；统一 `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80` |
+| `~/.claude/settings.json` | 由 `claude-settings` 钩子 jq 原子合并生成；`claudeModels` 投影 `ANTHROPIC_DEFAULT_*`、能力声明、压缩/输出、`modelPicker`（`ANTHROPIC_BASE_URL` 非空则保留原值，仅把 18787/18788 旧 lane 收敛回 `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`）；统一 `CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`、`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80` |
 | `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...`（Codex 流量走 `bili-proxy-codex.service`，8788 隔离代理） |
 | `~/.omp/agent/{config.yml,models.yml}` | 由 `magpie omp <model>` 写入：`models.yml` 注册 keyless `magpie:` provider，`config.yml` 设 `modelRoles.default`；`omp thinking` 由 nixos-config 固定为 `auto`（HM 激活 + `magpie-install` 尾部执行 `magpie omp thinking auto`）；omp 只在启动时读配置，改完需重启 |
 
@@ -190,7 +190,8 @@ Claude Code 只展示两个公共路由组，`/model` 菜单共三行：
 
 收敛由 `modules/home/programs/magpie.nix` 的 `claudeModels`（`magpie-claude-models` 脚本）
 **只对本机 `~/.claude/settings.json`** 做 jq 原子投影（主模型属于两个公共组则保留，否则删
-`model` 让 Default 生效；`ANTHROPIC_BASE_URL` 非空保留，为空才补本机网关）。它不再调用
+`model` 让 Default 生效；`ANTHROPIC_BASE_URL` 非空保留，为空才补本机网关；`claude-settings` 与
+`hookProjector` 另把 18787/18788 旧 lane 收敛回 8787）。它不再调用
 `magpie provider on` / `group rm` / `claude` / `visible claude all`，不改共享的
 `providers.json` / `settings.json` / `library.json`；两分组与菜单为手动一次性收敛。
 Home Manager 激活、`magpie-install` 末尾、`magpie-hooks-watch` 监听 `~/.claude/settings.json`
@@ -319,8 +320,9 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   是否仍被监听，等待其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量；不用
   `/__bili/health` 是因为负载高时健康接口可能超过 1s 不响应，误判会触发 `EADDRINUSE` 重启循环。
 - `claude-settings` 的 env 写 `BILI_CLAUDE_UPSTREAM=http://127.0.0.1:3425` 与
-  `BILI_NATIVE_ATTACH_POLICY=global-fallback`，`ANTHROPIC_BASE_URL` 保持为
-  `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`：让 SessionStart 的
+  `BILI_NATIVE_ATTACH_POLICY=global-fallback`，`ANTHROPIC_BASE_URL` 由 `claude-settings` 与
+  `hookProjector` 收敛为 `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`（其他非空上游保留）：
+  让 SessionStart 的
   `claude-native-bootstrap` hook 附着到常驻 `bili-proxy`（unarmed user-zone 守护在默认
   own-lane 下不被 lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的
   `native.attachExternal`（attach-only，守护缺失时固定 8787 的 `ANTHROPIC_BASE_URL`
