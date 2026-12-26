@@ -227,8 +227,9 @@ def resolve_statusline() -> Path | None:
     url = env.get("ANTHROPIC_BASE_URL")
     if not isinstance(url, str):
         return False
+    # 不碰其他上游（直连/远端代理）。
     if not re.fullmatch(
-        r"http://127\.0\.0\.1:(18787|18788)/bili/http://127\.0\.0\.1:3425", url
+        r"http://127\.0\.0\.1:(18787|18788)/bili/http://127\.0\.0\.1:3425/?", url
     ):
         return False
     desired = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
@@ -604,9 +605,9 @@ in
               "Bash(git reset --hard*)"
             ]) | unique))
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
-      # 旧 lane 收敛回 8787，不碰其他上游（直连/远端代理）。
+      # 旧 lane（含尾斜杠变体）收敛回 8787，不碰其他上游（直连/远端代理）。
       | if ((.env.ANTHROPIC_BASE_URL // "")
-            | test("^http://127\\.0\\.0\\.1:(18787|18788)/bili/http://127\\.0\\.0\\.1:3425$"))
+            | test("^http://127\\.0\\.0\\.1:(18787|18788)/bili/http://127\\.0\\.0\\.1:3425/?$"))
         then .env.ANTHROPIC_BASE_URL = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
         else . end
       | if $statusline == "" then . else
