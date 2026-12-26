@@ -137,7 +137,7 @@ high 档重角色别超过 2~3 个并发。
 不再为档位建单模型专用组（`deepseek-flash-qoder/-official/-inone`、`glm-5.3-flash`、
 `glm-5.4`）；也不要把 Qoder 组写进 `modelPicker.options`（会重复行 + Custom model 追加行）。
 
-`model` 让 Default 生效；`ANTHROPIC_BASE_URL` 非空保留，为空才补本机网关）。它不再调用
+`hookProjector` 另把 18787/18788 旧 lane 收敛回 8787）。它不再调用
 `providers.json` / `settings.json` / `library.json`；两分组与菜单为手动一次性收敛。
 时校正。
 （`group/deepseek-flash=effort,xhigh_effort,max_effort;group/z.ai=effort,xhigh_effort,max_effort`），
@@ -227,8 +227,8 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   `cleanupLegacyBiliUnit` 会停止并删除旧版遗留的 `bili.service` 软链。启动前若目标端口被
   是否仍被监听，等待其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量；不用
   `/__bili/health` 是因为负载高时健康接口可能超过 1s 不响应，误判会触发 `EADDRINUSE` 重启循环。
-  `BILI_NATIVE_ATTACH_POLICY=global-fallback`，`ANTHROPIC_BASE_URL` 保持为
-  `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`：让 SessionStart 的
+  `hookProjector` 收敛为 `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`（其他非空上游保留）：
+  让 SessionStart 的
   own-lane 下不被 lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的
   `native.attachExternal`（attach-only，守护缺失时固定 8787 的 `ANTHROPIC_BASE_URL`
   会直接不可用）；`biliDaemon` 本身不改随 S3 同步的 `~/.config/billion-context/billion-context.json`，

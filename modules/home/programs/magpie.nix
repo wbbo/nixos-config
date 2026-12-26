@@ -190,13 +190,21 @@ def resolve_statusline() -> Path | None:
     preferred = skills / "agent-setup" / "scripts" / "statusline-both.js"
     if preferred.is_file():
         return preferred
-    candidates = [
-        candidate
-        for candidate in skills.glob("*/scripts/statusline-both.js")
-        if candidate.is_file()
-    ]
+    best = None
+    best_key = None
+    for candidate in skills.glob("*/scripts/statusline-both.js"):
+        try:
+            if not candidate.is_file():
+                continue
+            key = (candidate.stat().st_mtime_ns, str(candidate))
+        except OSError:
+            # Magpie 自更新可能正在重命名 skill 目录，跳过瞬时消失的文件。
+            continue
+        if best_key is None or key > best_key:
+            best = candidate
+            best_key = key
     # 多个重命名残留目录时选最新脚本，避免按字典序回退到旧版本。
-    return max(candidates, key=lambda p: (p.stat().st_mtime_ns, str(p))) if candidates else None
+    return best
 
 
     script = resolve_statusline()
@@ -542,7 +550,7 @@ in
 
   # 将标题设为会话名（已有 AI/自定义标题不干预）。
 
-  # Library 管理的 hooks/plugins，避免与 Magpie 的原子写入互相打架。
+  # hooks/plugins，env 路由仅将 18787/18788 旧 lane 的 base URL 收敛回 8787。
     # 激活脚本是平铺的 set -eu；子 shell 隔离 exit，避免异常分支提前结束
     # 整个 HM 激活，导致 current-home gcroot 与后续钩子被跳过。
     (
