@@ -202,6 +202,32 @@ def ensure_claude_title_hook(doc: dict) -> bool:
     return json.dumps(hooks, sort_keys=True, ensure_ascii=False) != before
 
 
+def resolve_statusline() -> Path | None:
+    skills = HOME / ".config" / "magpie" / "library" / "skills"
+    preferred = skills / "agent-setup" / "scripts" / "statusline-both.js"
+    if preferred.is_file():
+        return preferred
+    for candidate in sorted(skills.glob("*/scripts/statusline-both.js")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def ensure_claude_statusline(doc: dict) -> bool:
+    script = resolve_statusline()
+    if script is None:
+        return False
+    desired = {
+        "type": "command",
+        "command": f"node {script}",
+        "refreshInterval": 5,
+    }
+    if doc.get("statusLine") == desired:
+        return False
+    doc["statusLine"] = desired
+    return True
+
+
 def normalize_claude() -> None:
     path = HOME / ".claude" / "settings.json"
     if not path.exists():
@@ -216,6 +242,7 @@ def normalize_claude() -> None:
     if not isinstance(doc, dict):
         return
     changed = prune_windows_hooks(doc)
+    changed = ensure_claude_statusline(doc) or changed
     changed = ensure_claude_title_hook(doc) or changed
     if not changed:
         return
@@ -534,7 +561,18 @@ in
     else
       printf '{}\n' > "$CFG"
     fi
-    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" --arg anyteamShim "${anyteamShim}" '
+    # Magpie 0.1.7712 将 library skill 从 agent-statusbar 重命名为 agent-setup；
+    # 优先取新路径，同时兼容后续 skill 目录改名。
+    statusline="$HOME/.config/magpie/library/skills/agent-setup/scripts/statusline-both.js"
+    if [ ! -f "$statusline" ]; then
+      for candidate in "$HOME"/.config/magpie/library/skills/*/scripts/statusline-both.js; do
+        if [ -f "$candidate" ]; then
+          statusline="$candidate"
+          break
+        fi
+      done
+    fi
+    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" --arg anyteamShim "${anyteamShim}" --arg statusline "$statusline" '
       ."$schema" = "https://json.schemastore.org/claude-code-settings.json"
       | .language = "chinese"
       | .attribution = {commit: "", pr: "", sessionUrl: false}
@@ -569,7 +607,7 @@ in
       # magpie-skills 路由（content-hash 目录名，会变），不再有 ~/.claude/skills/<skill> 软链。
       | .statusLine = {
           type: "command",
-          command: ("node " + $home + "/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js"),
+          command: ("node " + $statusline),
           refreshInterval: 5
         }
       | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL) else . end
@@ -798,6 +836,28 @@ PY
     };
     Install.WantedBy = [ "default.target" ];
   };
+
+  # 旧版本曾把 bili 共享守护声明为 bili.service；拆分为 8787/8788 后
+  # Home Manager 只切换新代际软链，不会删除旧代际遗留的 user unit，导致旧的
+  # 18787 共享守护继续启用/等待。这里在激活末尾幂等清理遗留单元。
+  home.activation.cleanupLegacyBiliUnit = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
+    _legacy_bili="$HOME/.config/systemd/user/bili.service"
+    _legacy_bili_wants="$HOME/.config/systemd/user/default.target.wants/bili.service"
+    if [ -L "$_legacy_bili" ] || [ -e "$_legacy_bili" ]; then
+      _legacy_target="$(readlink "$_legacy_bili" 2>/dev/null || true)"
+      case "$_legacy_target" in
+        /nix/store/*-home-manager-files/.config/systemd/user/bili.service|/nix/store/*-bili.service/bili.service)
+          env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+            ${pkgs.systemd}/bin/systemctl --user stop bili.service 2>/dev/null || true
+          env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+            ${pkgs.systemd}/bin/systemctl --user disable bili.service 2>/dev/null || true
+          rm -f "$_legacy_bili" "$_legacy_bili_wants"
+          env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+            ${pkgs.systemd}/bin/systemctl --user daemon-reload 2>/dev/null || true
+          ;;
+      esac
+    fi
+  '';
 
   # 每次 HM 激活（新代际）末尾重跑工具补装/自检服务。
   # 为什么放 HM 激活而不是 NixOS activation 的 `systemctl --user --machine`：
@@ -1403,7 +1463,7 @@ PY
           printf '%s\n' "$UPD_NOW" > "$UPD_STAMP"
         fi
 
-        # 首次启动时 magpie.service / bili.service 因二进制尚不存在而被
+        # 首次启动时 magpie.service / bili-proxy*.service 因二进制尚不存在而被
         # ConditionPathExists 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
         systemctl --user start magpie.service --no-block || true
         systemctl --user start bili-proxy.service bili-proxy-codex.service --no-block || true
