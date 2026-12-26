@@ -1568,7 +1568,9 @@ PY
       Restart = "always";
       RestartSec = 3;
       KillSignal = "SIGTERM";
-      TimeoutStopSec = 20;
+      # 活跃会话下 bili 关闭要收尾请求并回刷 WAL；实测 20s 会被 systemd SIGKILL，
+      # 给足以避免 rebuild 时强杀导致 index.db/WAL 停在进行中的状态。
+      TimeoutStopSec = 60;
     };
     Install.WantedBy = [ "default.target" ];
   };
@@ -1585,7 +1587,9 @@ PY
       Restart = "always";
       RestartSec = 3;
       KillSignal = "SIGTERM";
-      TimeoutStopSec = 20;
+      # 活跃会话下 bili 关闭要收尾请求并回刷 WAL；实测 20s 会被 systemd SIGKILL，
+      # 给足以避免 rebuild 时强杀导致 index.db/WAL 停在进行中的状态。
+      TimeoutStopSec = 60;
     };
     Install.WantedBy = [ "default.target" ];
   };
