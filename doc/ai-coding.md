@@ -44,7 +44,7 @@ Codex App Server（默认）→ Magpie 127.0.0.1:3425 → 分组上游
 
 | 文件 | 内容 |
 |---|---|
-| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（Codex 流量走 billion-context 共享代理，常驻于 `bili.service`） |
+| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...`（Codex 流量走 `bili-proxy-codex.service`，8788 隔离代理） |
 
 > `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；
 > Codex 前台自动压缩阈值由 Magpie 生成到 `~/.codex/magpie-models.json`（DeepSeek 838860、z.ai 800000）。
@@ -187,9 +187,8 @@ high 档重角色别超过 2~3 个并发。
 
 ## 九、状态行与终端标题
 
-### 状态行（agent-statusbar skill）
-
-  `node ~/.config/magpie/library/skills/agent-statusbar/scripts/statusline-both.js`
+### 状态行（agent-setup skill）
+  `node ~/.config/magpie/library/skills/agent-setup/scripts/statusline-both.js`
   （`refreshInterval: 5`）。本地段（目录 / git 分支 / 模型+等级 / 上下文进度条+窗口 /
   cache 命中率 / 花费+耗时）来自 stdin JSON，`magpie statusline` 的实际路由模型并入模型段
   （`→ team/model`）、账号额度附在行尾；脚本在 Magpie 缺失/超时/网关未运行时静默降级为本地段。
@@ -200,6 +199,8 @@ high 档重角色别超过 2~3 个并发。
   `features.tui_extensions_statusline`；`status_line` 不含依赖 ChatGPT 登录的
   `five-hour-limit` / `weekly-limit`。
   单个 `magpie-skills` 路由（`~/.config/magpie/skill-router/<hash>`，hash 随 skill 内容变化），
+  Magpie 0.1.7712 已将 library skill 从 `agent-statusbar` 重命名为 `agent-setup`；
+  重新解析脚本路径并修正 `statusLine.command`，因此 Magpie 自更新改名后无需重建即可自愈。
   S3 同步有权覆盖本地 Library（`magpie s3 preview` 可预览）——改 skill 后注意同步方向。
 - 验证：喂 stdin JSON 给 `statusline.js` / `statusline-both.js`，空对象与非法 JSON 均须返回一行
   且 `rc=0`（不得以 ` | ` 开头），`used_percentage:150` 钳制 100%，`prompt_cache.warm:false`
@@ -211,22 +212,25 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
 且无标题）、`UserPromptSubmit`（`/goal` 或已有 assistant 但无标题）时输出
 `hookSpecificOutput.sessionTitle` = 会话元数据里的 `name`（缺失回退 `cwd` 名），自动写入
 
-## 十、bili 共享代理（2026-12-22，对照 wbb@10.65.4.29）
 
-- `systemd.user.services.bili`（`modules/home/programs/magpie.nix` 的 `biliDaemon` 包装脚本）
-  常驻 `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1
-  `magpie-install` 装好 bili 后才启动，`magpie-install` 末尾也会
-  派生的 armed 实例）占用，包装脚本轮询 `/__bili/health` 等其随会话退出再接管 —— **不能杀**，
-  否则会断活跃会话的模型流量。
-  lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的 `native.attachExternal`
-  （attach-only，守护缺失时 `ANTHROPIC_BASE_URL` 固定的 18787 会直接不可用），也不改随 S3
-  同步的 `~/.config/billion-context/billion-context.json`。
-- Codex 也走 bili：`hookProjector` 的 `normalize_codex_config()` 在 bili 已安装时把
+  `modules/home/programs/magpie.nix` 的 `biliDaemon <port>` 包装脚本分别常驻
+  `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1
+  extension 与 launcher 会话代理。`ConditionPathExists` 等 `magpie-install` 装好 bili 后才启动，
+  `magpie-install` 末尾与 HM 激活也会
+  `systemctl --user start bili-proxy.service bili-proxy-codex.service`；HM 激活末尾的
+  `cleanupLegacyBiliUnit` 会停止并删除旧版遗留的 `bili.service` 软链。启动前若目标端口被
+  `/__bili/health` 等其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量。
+  `BILI_NATIVE_ATTACH_POLICY=global-fallback`，`ANTHROPIC_BASE_URL` 保持为
+  `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`：让 SessionStart 的
+  own-lane 下不被 lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的
+  `native.attachExternal`（attach-only，守护缺失时固定 8787 的 `ANTHROPIC_BASE_URL`
+  会直接不可用），也不改随 S3 同步的 `~/.config/billion-context/billion-context.json`。
+- Codex 也走独立 bili：`hookProjector` 的 `normalize_codex_config()` 在 bili 已安装时把
   `openai_base_url` 与 `[model_providers.magpie].base_url` 的 `http://127.0.0.1:3425/...`
-  幂等改写为 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425/...`（`hookWatch` 监听
-  `~/.codex/config.toml`，`magpie codex` 重写回直连后自动收敛），使 Codex 流量也经
-  billion-context 的窗口对齐/上下文压缩（bili 日志出现 `[codex-responses-ws]`、
-  `[codex] effective window clamped`）。
+  幂等改写为 `http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...`（`hookWatch` 监听
+  `~/.codex/config.toml`，`magpie codex` 重写回直连后自动收敛），使 Codex 流量经
+  `bili-proxy-codex`（8788）的窗口对齐/上下文压缩（bili 日志出现
+  `[codex-responses-ws]`、`[codex] effective window clamped`）。
 
 ## 十一、同步与投影边界（2026-12-19）
 
