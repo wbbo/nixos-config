@@ -247,9 +247,10 @@ def ensure_claude_bili_url(doc: dict) -> bool:
     if not isinstance(url, str):
         return False
     # 隔离架构约定 Claude 模型流量走常驻 bili-proxy（8787）；18787/18788 是
-    # omp lane/会话代理。只收敛这两个旧 lane，不碰其他上游（直连/远端代理）。
+    # omp lane/会话代理。只收敛这两个旧 lane（含尾斜杠变体），
+    # 不碰其他上游（直连/远端代理）。
     if not re.fullmatch(
-        r"http://127\.0\.0\.1:(18787|18788)/bili/http://127\.0\.0\.1:3425", url
+        r"http://127\.0\.0\.1:(18787|18788)/bili/http://127\.0\.0\.1:3425/?", url
     ):
         return False
     desired = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
@@ -670,9 +671,9 @@ in
             ]) | unique))
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
       # 隔离架构约定 Claude 模型流量走常驻 bili-proxy（8787）；只把 18787/18788
-      # 旧 lane 收敛回 8787，不碰其他上游（直连/远端代理）。
+      # 旧 lane（含尾斜杠变体）收敛回 8787，不碰其他上游（直连/远端代理）。
       | if ((.env.ANTHROPIC_BASE_URL // "")
-            | test("^http://127\\.0\\.0\\.1:(18787|18788)/bili/http://127\\.0\\.0\\.1:3425$"))
+            | test("^http://127\\.0\\.0\\.1:(18787|18788)/bili/http://127\\.0\\.0\\.1:3425/?$"))
         then .env.ANTHROPIC_BASE_URL = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
         else . end
       # 直指 Magpie Library 源目录：新版 skill-router 把 ~/.claude/skills 收敛为单个

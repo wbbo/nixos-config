@@ -189,7 +189,7 @@ in
     # （2026-12-23 重启实测：systemd 删除 local-fs.target 的启动 job 破环，
     # 系统状态 degraded）。独立服务只被 path 触发，不参与 local-fs 排序。
     systemd.services.extra-disks-hotplug = {
-      description = "热插拔新数据盘时重新扫描挂载";
+      description = "热插拔新数据盘时重新扫描挂载并刷新下游 bind";
       path = [
         pkgs.coreutils
         pkgs.util-linux
@@ -198,6 +198,16 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${mountScript}";
+        # 挂载完成后再刷新依赖数据盘的 bind：extra-dir-binds（code/.codex/.claude）
+        # 与 bottles-data 在开机无盘时已按“跳过”成功并 RemainAfterExit，
+        # 仅挂载不会让它们重新执行 —— 热插拔后必须 restart 才能把额外盘
+        # bind 到 /persist 路径。两个脚本都幂等（已是目标 bind 则跳过），
+        # 无盘/无变化时重跑是空操作。
+        ExecStartPost =
+          let
+            systemctl = "${pkgs.systemd}/bin/systemctl";
+          in
+          "${systemctl} try-restart --no-block extra-dir-binds.service bottles-data.service";
       };
     };
 
