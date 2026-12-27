@@ -552,14 +552,14 @@ PY
         ;;
       pi)
         PI_PREFIX="$HOME/.local/share/pi"
-        PI_ENTRY="$PI_PREFIX/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"
+        PI_ENTRY="$PI_PREFIX/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
         if [ -x "$HOME/.local/bin/pi" ] && "$HOME/.local/bin/pi" --version >/dev/null 2>&1; then
           echo "pi 已就绪，跳过安装"
         else
           rm -f "$HOME/.local/bin/pi"
-          echo "==> [后台] 安装 pi（@mariozechner/pi-coding-agent，npm）"
+          echo "==> [后台] 安装 pi（@earendil-works/pi-coding-agent，npm）"
           mkdir -p "$PI_PREFIX"
-          if (cd /tmp && ${pkgs.coreutils}/bin/timeout 900 ${pkgs.nodejs}/bin/npm install --prefix "$PI_PREFIX" @mariozechner/pi-coding-agent@latest) \
+          if (cd /tmp && ${pkgs.coreutils}/bin/timeout 900 ${pkgs.nodejs}/bin/npm install --prefix "$PI_PREFIX" @earendil-works/pi-coding-agent@latest) \
             && [ -f "$PI_ENTRY" ]; then
             chmod +x "$PI_ENTRY"
             ln -sfn "$PI_ENTRY" "$HOME/.local/bin/pi"
