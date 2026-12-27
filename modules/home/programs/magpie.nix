@@ -9,68 +9,6 @@ let
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
   '';
 
-  # （codex-*/gemini-*/kimi-*）时把 venv bin 前置到 PATH 再转交 shim：
-    agent_name=""
-    prev=""
-    for arg in "$@"; do
-      case "$prev" in
-        --agent-name) agent_name="$arg" ;;
-      esac
-      case "$arg" in
-        --agent-name=*) agent_name="''${arg#--agent-name=}" ;;
-      esac
-      prev="$arg"
-    done
-    case "$agent_name" in
-      codex-*|gemini-*|kimi-*)
-        ;;
-    esac
-  '';
-
-  # 2.1.x 的 team config 不再给 team-lead/teammate 写 `model` 字段、teammate 也
-  # wrapper MCP 的 send_message / read_config 全部 TeamConfig 校验失败；缺
-  # prompt 还会把 teammate 误判为 LeadMember（丢 capabilities/color）。uv 安装
-  # 后幂等打补丁（放宽 model/prompt 默认值 + 按 team-lead 区分成员类型）。
-    set -euo pipefail
-    MODELS=""
-      if [ -f "$f" ]; then MODELS="$f"; fi
-    done
-    [ -n "$MODELS" ] || exit 0
-    ${pkgs.python3}/bin/python3 - "$MODELS" <<'PY'
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
-updated = text.replace("    model: str\n", "    model: str = \"\"\n")
-updated = updated.replace("    prompt: str\n", "    prompt: str = \"\"\n")
-old = """def _discriminate_member(v: Any) -> str:
-    if isinstance(v, dict):
-        return "teammate" if "prompt" in v else "lead"
-    if isinstance(v, TeammateMember):
-        return "teammate"
-    return "lead"
-"""
-new = """def _discriminate_member(v: Any) -> str:
-    if isinstance(v, dict):
-        if "prompt" in v:
-            return "teammate"
-        if v.get("name") == "team-lead" or v.get("agentType") == "team-lead":
-            return "lead"
-        if "backendType" in v or "color" in v:
-            return "teammate"
-        return "lead"
-    if isinstance(v, TeammateMember):
-        return "teammate"
-    return "lead"
-"""
-if old in updated:
-    updated = updated.replace(old, new)
-if updated != text:
-    path.write_text(updated, encoding="utf-8")
-PY
-  '';
-
   hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
     set -euo pipefail
 
@@ -513,7 +451,7 @@ PY
       done
   '';
 
-  # 代理。bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix store），
+  # bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix store），
   # 故由 ConditionPathExists 等安装后再启动。若目标端口正被会话级代理占用
   # （本会话启动时 hook 派生的 armed 实例），先等它随会话退出再接管 ——
   # 不能杀它，否则会断掉活跃会话的模型流量；bili start 端口忙会直接失败。
@@ -538,10 +476,389 @@ PY
       exec ${pkgs.nodejs}/bin/node "$BILI_ENTRY" start --host 127.0.0.1 --port ${port}
     '';
 
+  # 避免慢速大文件下载阻塞主服务 magpie-install 与彼此；安装成功后回触主服务
+  toolInstall = pkgs.writeShellScript "magpie-install-tool" ''
+    set -o pipefail
+    TOOL="$1"
+    ${toolPath}
+    ${proxyProbe}
+    ${sdSystemctl}
+    export CODEX_NON_INTERACTIVE=true
+
+    rc=0
+    case "$TOOL" in
+      magpie)
+        if [ -x "$HOME/.local/bin/magpie" ] && "$HOME/.local/bin/magpie" --version >/dev/null 2>&1; then
+          echo "magpie 已就绪，跳过安装"
+        else
+          rm -f "$HOME/.local/bin/magpie"
+          echo "==> [后台] 安装 magpie（官方 install.sh，无参数默认带 GUI）"
+          echo "--- HOME=$HOME"; ls -la "$HOME/.local/bin/" 2>/dev/null | head -5 || true
+          if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+            https://usemagpie.ai/install.sh | ${pkgs.coreutils}/bin/timeout 1800 ${pkgs.bash}/bin/bash -s -- $PROXY_ARGS \
+            && [ -x "$HOME/.local/bin/magpie" ] && "$HOME/.local/bin/magpie" --version >/dev/null 2>&1; then
+            echo "magpie 安装完成: $("$HOME/.local/bin/magpie" --version 2>/dev/null)"
+          else
+            echo "警告: magpie 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-magpie）"
+            sleep 30
+            rc=1
+          fi
+        fi
+        ;;
+        elif ! { [ -x "$HOME/.local/bin/magpie" ] && "$HOME/.local/bin/magpie" --version >/dev/null 2>&1; }; then
+        else
+          else
+            sleep 30
+            rc=1
+          fi
+        fi
+        ;;
+      codex)
+        if [ -x "$HOME/.local/bin/codex" ] && "$HOME/.local/bin/codex" --version >/dev/null 2>&1; then
+          echo "Codex CLI 已就绪，跳过安装"
+        else
+          rm -f "$HOME/.local/bin/codex"
+          echo "==> [后台] 由官方 Codex 安装器补装 Codex CLI"
+          if ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 30 --retry 3 --retry-delay 3 --retry-max-time 60 --retry-all-errors -fsSL \
+            https://chatgpt.com/codex/install.sh | ${pkgs.coreutils}/bin/timeout 600 ${pkgs.bash}/bin/bash \
+            && [ -x "$HOME/.local/bin/codex" ] && "$HOME/.local/bin/codex" --version >/dev/null 2>&1; then
+            echo "Codex CLI 安装完成: $("$HOME/.local/bin/codex" --version 2>/dev/null)"
+          else
+            echo "警告: codex 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-codex）"
+            sleep 30
+            rc=1
+          fi
+        fi
+        ;;
+        else
+          if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+          else
+            sleep 30
+            rc=1
+          fi
+        fi
+        ;;
+      pi)
+        PI_PREFIX="$HOME/.local/share/pi"
+        PI_ENTRY="$PI_PREFIX/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"
+        if [ -x "$HOME/.local/bin/pi" ] && "$HOME/.local/bin/pi" --version >/dev/null 2>&1; then
+          echo "pi 已就绪，跳过安装"
+        else
+          rm -f "$HOME/.local/bin/pi"
+          echo "==> [后台] 安装 pi（@mariozechner/pi-coding-agent，npm）"
+          mkdir -p "$PI_PREFIX"
+          if (cd /tmp && ${pkgs.coreutils}/bin/timeout 900 ${pkgs.nodejs}/bin/npm install --prefix "$PI_PREFIX" @mariozechner/pi-coding-agent@latest) \
+            && [ -f "$PI_ENTRY" ]; then
+            chmod +x "$PI_ENTRY"
+            ln -sfn "$PI_ENTRY" "$HOME/.local/bin/pi"
+            echo "pi 安装完成: $("$HOME/.local/bin/pi" --version 2>/dev/null)"
+          else
+            echo "警告: pi 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-pi）"
+            sleep 30
+            rc=1
+          fi
+        fi
+        ;;
+      *)
+        echo "未知工具: $TOOL"; rc=1 ;;
+    esac
+
+    if [ "$rc" = 0 ]; then
+      # 等主配置服务上一轮退出（最多 60s），再异步重跑一次，让新装好的工具被配置
+      for i in $(seq 1 30); do
+        st=$(_sd is-active magpie-install.service 2>/dev/null || true)
+        case "$st" in active|activating) sleep 2 ;; *) break ;; esac
+      done
+      _sd start --no-block magpie-install.service || true
+    fi
+    exit "$rc"
+  '';
+
+  mkToolUnit = tool: timeout: {
+    Unit = {
+      Description = "异步后台补装 ${tool}";
+      X-SwitchMethod = "keep-old";
+    };
+    Service = {
+      Type = "oneshot";
+      TimeoutStartSec = timeout;
+      ExecStart = "${toolInstall} ${tool}";
+    };
+    Install.WantedBy = [ ];
+  };
+
+  mkTaskUnit = { description, timeout, script, after ? [ ] }: {
+    Unit = {
+      Description = description;
+      X-SwitchMethod = "keep-old";
+      After = after;
+    };
+    Service = {
+      Type = "oneshot";
+      TimeoutStartSec = timeout;
+      ExecStart = script;
+    };
+    Install.WantedBy = [ ];
+  };
+
+  # 配置/依赖类任务脚本（与下载安装解耦，各自幂等，独立后台单元执行）。
+  toolPath = ''
+    export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:${pkgs.nodejs}/bin:${pkgs.gawk}/bin:${pkgs.gnutar}/bin:${pkgs.gzip}/bin:${pkgs.curl}/bin:${pkgs.jq}/bin:${pkgs.zstd}/bin:${pkgs.openssl}/bin:$PATH"
+  '';
+  # 下载前探测 mihomo 代理（127.0.0.1:7890 mix-port）；PROXY_ARGS 供 curl 管道传给 install.sh。
+  proxyProbe = ''
+    PROXY_ARGS=""
+    for i in 1 2 3; do
+      if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
+        export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
+        PROXY_ARGS="--proxy http://127.0.0.1:7890"
+        break
+      fi
+      [ "$i" = 3 ] || sleep 2
+    done
+  '';
+  # 后台单元经用户 manager 调 systemctl；XDG_RUNTIME_DIR 兜底以兼容激活环境。
+  sdSystemctl = ''
+    _sd() { env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" ${pkgs.systemd}/bin/systemctl --user "$@"; }
+  '';
+
+  rtkInstall = pkgs.writeShellScript "magpie-install-rtk" ''
+    set -o pipefail
+    ${toolPath}
+    ${proxyProbe}
+    [ -x "$HOME/.local/bin/magpie" ] || exit 0
+    RTK_BIN="$HOME/.local/bin/rtk"
+    RTK_NEED=1
+    if [ -x "$RTK_BIN" ]; then
+      RTK_VERSION="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
+      RTK_NEED=$(printf '%s' "$RTK_VERSION" | ${pkgs.gawk}/bin/awk -F. '
+        NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 0; else print 1 }
+        END { if (NR == 0) print 1 }
+      ')
+    fi
+    if [ "$RTK_NEED" = 1 ]; then
+      echo "==> 安装支持 Codex hook 的 RTK（≥0.50）"
+      if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+        https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh \
+        | ${pkgs.coreutils}/bin/timeout 900 ${pkgs.bash}/bin/bash; then
+        :
+      else
+        echo "警告: RTK 安装失败，稍后自动重试（journalctl --user -u magpie-install-rtk）"
+        exit 1
+      fi
+    fi
+    if [ -x "$RTK_BIN" ]; then
+      RTK_AFTER="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
+      RTK_NEW=$(printf '%s' "$RTK_AFTER" | ${pkgs.gawk}/bin/awk -F. '
+        NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 1; else print 0 }
+      ')
+      if [ "$RTK_NEW" = 1 ]; then
+        if [ ! -f "$HOME/.codex/hooks.json" ] \
+          || ! ${pkgs.jq}/bin/jq -e '
+            [(.hooks.PreToolUse // [])[] | .hooks // [] | .[] | .command // ""]
+            | any(contains("rtk hook codex"))
+          ' "$HOME/.codex/hooks.json" >/dev/null 2>&1; then
+          "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
+        fi
+      fi
+    fi
+  '';
+
+  biliInstall = pkgs.writeShellScript "magpie-install-bili" ''
+    set -o pipefail
+    ${toolPath}
+    ${proxyProbe}
+    [ -x "$HOME/.local/bin/magpie" ] || exit 0
+    BILI_ROOT="$HOME/.local/lib/node_modules/billion-context"
+    rc=0
+    if [ ! -f "$BILI_ROOT/dist/index.js" ]; then
+      mkdir -p "$HOME/.local/lib/node_modules"
+      echo "==> 安装 billion-context（供 bili hooks/MCP 使用）"
+      (cd /tmp && ${pkgs.nodejs}/bin/npm install --prefix "$HOME/.local" billion-context) || rc=1
+    fi
+    if [ -f "$BILI_ROOT/dist/index.js" ]; then
+      chmod +x "$BILI_ROOT/dist/index.js"
+      ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili"
+      ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili-proxy"
+      BILI_NODE="${pkgs.nodejs}/bin/node"
+      if ! "$HOME/.local/bin/magpie" library mcp show bili 2>/dev/null | ${pkgs.jq}/bin/jq -e \
+        --arg cmd "$BILI_NODE" --arg entry "$BILI_ENTRY" '
+          .command == $cmd and ((.args // []) == [$entry])
+        ' >/dev/null 2>&1; then
+        "$HOME/.local/bin/magpie" library mcp here bili "$BILI_NODE" "$BILI_ENTRY" >/dev/null 2>&1 || true
+      fi
+    fi
+    ATL_LOCAL="$HOME/.local/bin/mcp-atlassian-local"
+    [ -x "$ATL_LOCAL" ] || ATL_LOCAL="${atlassianMcp}"
+    if [ -x "$ATL_LOCAL" ]; then
+      if ! "$HOME/.local/bin/magpie" library mcp show atlassian 2>/dev/null | ${pkgs.jq}/bin/jq -e \
+        --arg cmd "$ATL_LOCAL" '
+          .command == $cmd and ((.args // []) == [])
+        ' >/dev/null 2>&1; then
+        "$HOME/.local/bin/magpie" library mcp here atlassian "$ATL_LOCAL" >/dev/null 2>&1 || true
+      fi
+    fi
+    if [ "$rc" != 0 ]; then
+      echo "警告: billion-context 安装失败，稍后自动重试（journalctl --user -u magpie-install-bili）"
+      exit 1
+    fi
+  '';
+
+  contextModeInstall = pkgs.writeShellScript "magpie-install-context-mode" ''
+    set -o pipefail
+    ${toolPath}
+    ${proxyProbe}
+    rc=0
+    CTX_UPDATE_STAMP="$HOME/.local/state/magpie/context-mode-update.stamp"
+    mkdir -p "$(dirname "$CTX_UPDATE_STAMP")"
+    CTX_UPDATE_DUE=1
+    if [ -f "$CTX_UPDATE_STAMP" ] \
+      && [ -n "$(find "$CTX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
+      CTX_UPDATE_DUE=0
+    fi
+    CTX_CLI="$HOME/.local/node_modules/context-mode/cli.mjs"
+    if [ ! -f "$CTX_CLI" ] || [ "$CTX_UPDATE_DUE" = 1 ]; then
+      echo "==> 安装/更新 context-mode（npm，经代理）"
+      CTX_TMP="$(mktemp -d)"
+      if (cd /tmp && ${pkgs.coreutils}/bin/timeout 600 ${pkgs.nodejs}/bin/npm install --prefix "$CTX_TMP" context-mode@latest) \
+        && [ -f "$CTX_TMP/node_modules/context-mode/cli.mjs" ]; then
+        mkdir -p "$HOME/.local/node_modules/context-mode"
+        cp -a "$CTX_TMP/node_modules/context-mode/." "$HOME/.local/node_modules/context-mode/"
+      else
+        echo "警告: context-mode 安装失败，稍后自动重试（journalctl --user -u magpie-install-context-mode）"
+        [ -f "$CTX_CLI" ] || rc=1
+      fi
+      rm -rf "$CTX_TMP"
+    fi
+    if [ -f "$CTX_CLI" ]; then
+      chmod +x "$CTX_CLI"
+      ln -sfn "$CTX_CLI" "$HOME/.local/bin/context-mode"
+        elif [ "$CTX_UPDATE_DUE" = 1 ]; then
+        fi
+      fi
+      if [ -x "$HOME/.local/bin/codex" ]; then
+        if ! "$HOME/.local/bin/codex" plugin list 2>/dev/null | grep -q 'context-mode@context-mode.*installed'; then
+          ${pkgs.coreutils}/bin/timeout 90 "$HOME/.local/bin/codex" plugin marketplace add mksglu/context-mode >/dev/null 2>&1 || true
+          ${pkgs.coreutils}/bin/timeout 90 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
+        elif [ "$CTX_UPDATE_DUE" = 1 ]; then
+          ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
+        fi
+        if ! "$HOME/.local/bin/context-mode" doctor --agents codex >/dev/null 2>&1; then
+          ${pkgs.coreutils}/bin/timeout 90 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
+        fi
+      fi
+      if [ "$CTX_UPDATE_DUE" = 1 ]; then
+        touch "$CTX_UPDATE_STAMP"
+      fi
+    fi
+    exit "$rc"
+  '';
+
+  s3Config = pkgs.writeShellScript "magpie-install-s3" ''
+    set -o pipefail
+    ${toolPath}
+    [ -x "$HOME/.local/bin/magpie" ] || exit 0
+    S3_AK="/run/secrets/magpie-s3-access-key-id"
+    S3_SK="/run/secrets/magpie-s3-secret-access-key"
+    S3_BUCKET="/run/secrets/magpie-s3-bucket"
+    S3_ENDPOINT="/run/secrets/magpie-s3-endpoint"
+    S3_PASS="/run/secrets/magpie-sync-passphrase"
+    if [ -r "$S3_AK" ] && [ -r "$S3_SK" ] && [ -r "$S3_BUCKET" ] && [ -r "$S3_ENDPOINT" ] && [ -r "$S3_PASS" ]; then
+      S3_URL="s3://$(cat "$S3_BUCKET")"
+      S3_ENDPOINT_VALUE="$(cat "$S3_ENDPOINT")"
+      S3_AK_VALUE="$(cat "$S3_AK")"
+      S3_SK_VALUE="$(cat "$S3_SK")"
+      S3_PASS_VALUE="$(cat "$S3_PASS")"
+      S3_STATE="$(printf '%s\n' "$S3_URL" "$S3_ENDPOINT_VALUE" "$S3_AK_VALUE" "$S3_SK_VALUE" "$S3_PASS_VALUE" | ${pkgs.coreutils}/bin/sha256sum | cut -d' ' -f1)"
+      S3_MARKER="$HOME/.local/state/magpie/s3-config.sha256"
+      mkdir -p "$(dirname "$S3_MARKER")"
+      if [ -r "$HOME/.config/magpie/sync.json" ] \
+        && ${pkgs.jq}/bin/jq -e --arg url "$S3_URL" --arg endpoint "$S3_ENDPOINT_VALUE" --arg user "$S3_AK_VALUE" \
+          '.url == $url and .endpoint == $endpoint and .user == $user' \
+          "$HOME/.config/magpie/sync.json" >/dev/null 2>&1 \
+        && [ "$(cat "$S3_MARKER" 2>/dev/null || true)" = "$S3_STATE" ]; then
+        echo "==> Magpie S3 同步配置已是最新"
+      else
+        echo "==> 配置 Magpie S3 同步"
+        if printf '%s\n%s\n' "$S3_SK_VALUE" "$S3_PASS_VALUE" | \
+          "$HOME/.local/bin/magpie" s3 on "$S3_URL" \
+            endpoint="$S3_ENDPOINT_VALUE" \
+            access-key-id="$S3_AK_VALUE" \
+            region=auto; then
+          printf '%s\n' "$S3_STATE" > "$S3_MARKER"
+        else
+          echo "警告: Magpie S3 同步配置失败（journalctl --user -u magpie-install-s3）"
+          exit 1
+        fi
+      fi
+    fi
+  '';
+
+  selfUpdateCheck = pkgs.writeShellScript "magpie-install-update" ''
+    set -o pipefail
+    ${toolPath}
+    ${proxyProbe}
+    UPD_STAMP="$HOME/.local/state/magpie/self-update.stamp"
+    mkdir -p "$(dirname "$UPD_STAMP")"
+    UPD_LAST="$(${pkgs.coreutils}/bin/cat "$UPD_STAMP" 2>/dev/null || true)"
+    case "$UPD_LAST" in "" | *[!0-9]*) UPD_LAST=0 ;; esac
+    UPD_NOW="$(${pkgs.coreutils}/bin/date +%s)"
+    if [ -x "$HOME/.local/bin/magpie" ] && [ "$((UPD_NOW - UPD_LAST))" -gt 86400 ]; then
+      echo "==> 检查 magpie 自更新"
+      UPD_OUT="$("$HOME/.local/bin/magpie" update check 2>&1 || true)"
+      case "$UPD_OUT" in
+        *" is out"*)
+          echo "==> $UPD_OUT"
+          "$HOME/.local/bin/magpie" update \
+            || echo "警告: magpie 自更新失败（下次重试）" ;;
+        *)
+          echo "==> magpie 已是最新" ;;
+      esac
+      printf '%s\n' "$UPD_NOW" > "$UPD_STAMP"
+    fi
+  '';
+
+  servicesStart = pkgs.writeShellScript "magpie-install-services" ''
+    set -o pipefail
+    ${sdSystemctl}
+    _sd start magpie.service --no-block || true
+    _sd start bili-proxy.service bili-proxy-codex.service --no-block || true
+  '';
+
+  configProjection = pkgs.writeShellScript "magpie-install-config" ''
+    set -o pipefail
+    ${toolPath}
+    fi
+    if [ -x "$HOME/.local/bin/magpie" ]; then
+    fi
+    ${hookProjector} || true
+    ${biliGuards} || echo "警告: bili 压缩守卫投影失败（稍后由 watcher 重试）"
+  '';
+
+  biliProxyUnit = label: port: lane: {
+    Unit = {
+      Description = "billion-context proxy for ${label} (user zone ${port})";
+      After = [ "network.target" ];
+      ConditionPathExists = "%h/.local/lib/node_modules/billion-context/dist/index.js";
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = biliDaemon port lane;
+      Restart = "always";
+      RestartSec = 3;
+      KillSignal = "SIGTERM";
+      # 活跃会话下 bili 关闭要收尾请求并回刷 WAL；实测 20s 会被 systemd SIGKILL，
+      # 给足以避免 rebuild 时强杀导致 index.db/WAL 停在进行中的状态。
+      TimeoutStopSec = 60;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
 in
 {
   # Codex 沙箱依赖 bubblewrap；RTK 需要 ≥0.50 才能支持 Codex hook，而 nixpkgs
   # 当前仅 0.41，故由 Magpie 的官方安装器安装到 ~/.local/bin。
+  # 开独立 pane（niri 会话没有 tmux）。
   home.packages = [ pkgs.bubblewrap pkgs.tmux ];
 
   # 本机 atlassian MCP 启动器：库里的 shared 命令是 Windows 路径，本机覆盖
@@ -551,9 +868,10 @@ in
 
   # 将标题设为会话名（已有 AI/自定义标题不干预）。
 
-  # hooks/plugins，env 路由仅将 18787/18788 旧 lane 的 base URL 收敛回 8787。
+  # hooks/plugins；statusLine 与 base URL 收敛由 hookProjector 统一负责。
     # 激活脚本是平铺的 set -eu；子 shell 隔离 exit，避免异常分支提前结束
     # 整个 HM 激活，导致 current-home gcroot 与后续钩子被跳过。
+    # 激活项与 watcher 都会调用），此处不再重复实现。
     (
     set -e
     mkdir -p "$(dirname "$CFG")"
@@ -562,21 +880,7 @@ in
     else
       printf '{}\n' > "$CFG"
     fi
-    # Magpie 0.1.7712 将 library skill 从 agent-statusbar 重命名为 agent-setup；
-    # 优先取新路径；兼容后续改名，多个残留目录时取最新脚本；都不存在时保留现有 statusLine。
-    statusline=""
-    preferred="$HOME/.config/magpie/library/skills/agent-setup/scripts/statusline-both.js"
-    if [ -f "$preferred" ]; then
-      statusline="$preferred"
-    else
-      for candidate in "$HOME"/.config/magpie/library/skills/*/scripts/statusline-both.js; do
-        [ -f "$candidate" ] || continue
-        if [ -z "$statusline" ] || [ "$candidate" -nt "$statusline" ]; then
-          statusline="$candidate"
-        fi
-      done
-    fi
-    if ! ${pkgs.jq}/bin/jq --arg home "$HOME" --arg anyteamShim "${anyteamShim}" --arg statusline "$statusline" '
+    if ! ${pkgs.jq}/bin/jq '
       | .language = "chinese"
       | .attribution = {commit: "", pr: "", sessionUrl: false}
       | .teammateMode = "tmux"
@@ -605,19 +909,6 @@ in
               "Bash(git reset --hard*)"
             ]) | unique))
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
-      # 旧 lane（含尾斜杠变体）收敛回 8787，不碰其他上游（直连/远端代理）。
-      | if ((.env.ANTHROPIC_BASE_URL // "")
-            | test("^http://127\\.0\\.0\\.1:(18787|18788)/bili/http://127\\.0\\.0\\.1:3425/?$"))
-        then .env.ANTHROPIC_BASE_URL = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
-        else . end
-      | if $statusline == "" then . else
-          .statusLine = {
-            type: "command",
-            command: ("node " + $statusline),
-            refreshInterval: 5
-          }
-        end
-      | if (.env | type) == "object" then .env |= del(.ANTHROPIC_REASONING_MODEL) else . end
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
           # 守护（unarmed）默认 own-lane 不给 lane hook 搭车，global-fallback 允许
@@ -626,7 +917,7 @@ in
           BILI_NATIVE_ATTACH_POLICY: "global-fallback",
           # settings.json 的 agentCompactPcts，本机显式固定避免被同步覆盖。
           # billion-context 受管块只在字段缺失时写入 DISABLE_AUTO_COMPACT=1；
-          DISABLE_AUTO_COMPACT: "0",
+          DISABLE_AUTO_COMPACT: "0"
         })
     ' "$CFG" > "$CFG.tmp.$$"; then
       rm -f "$CFG.tmp.$$"
@@ -645,14 +936,11 @@ in
     fi
   '';
 
-  # 回写后由 magpie-hooks-watch / magpie-install 再次收敛。
+  # 统一本机投影：标题兜底 hook、statusLine、旧 bili lane base URL、Codex 配置与
+  # bili MCP env。S3 同步或另一台设备回写后由 magpie-hooks-watch / magpie-install 再次收敛。
     ${hookProjector} || true
   '';
 
-  # 成员行缺 model/prompt 字段，wrapper MCP 会全部校验失败；uv tool 重装后由
-  # magpie-install 再次打补丁。
-    ${anyteamCompat} || true
-  '';
   # Magpie Web（与网关同进程）的长期登录 key。不把 key 写进 Nix store：
   # 首次激活生成 0600 的 ~/.config/magpie/web.env，之后保持稳定。
   home.activation.magpie-web-key = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -814,19 +1102,17 @@ PY
   # Home Manager 只切换新代际软链，不会删除旧代际遗留的 user unit，导致旧的
   # 18787 共享守护继续启用/等待。这里在激活末尾幂等清理遗留单元。
   home.activation.cleanupLegacyBiliUnit = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
+    ${sdSystemctl}
     _legacy_bili="$HOME/.config/systemd/user/bili.service"
     _legacy_bili_wants="$HOME/.config/systemd/user/default.target.wants/bili.service"
     if [ -L "$_legacy_bili" ] || [ -e "$_legacy_bili" ]; then
       _legacy_target="$(readlink "$_legacy_bili" 2>/dev/null || true)"
       case "$_legacy_target" in
         /nix/store/*-home-manager-files/.config/systemd/user/bili.service|/nix/store/*-bili.service/bili.service)
-          env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-            ${pkgs.systemd}/bin/systemctl --user stop bili.service 2>/dev/null || true
-          env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-            ${pkgs.systemd}/bin/systemctl --user disable bili.service 2>/dev/null || true
+          _sd stop bili.service 2>/dev/null || true
+          _sd disable bili.service 2>/dev/null || true
           rm -f "$_legacy_bili" "$_legacy_bili_wants"
-          env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-            ${pkgs.systemd}/bin/systemctl --user daemon-reload 2>/dev/null || true
+          _sd daemon-reload 2>/dev/null || true
           ;;
       esac
     fi
@@ -841,542 +1127,110 @@ PY
   # nvm-install 轻量重启（已装秒退），magpie-install 下载类只异步 start（不
   # restart，避免打断正在跑的补装；也不阻塞 HM 5 分钟激活上限）。
   home.activation.triggerToolInstallers = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
-    _tool_sd_status=$(env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-      ${pkgs.systemd}/bin/systemctl --user is-system-running 2>/dev/null || true)
+    ${sdSystemctl}
+    _tool_sd_status=$(_sd is-system-running 2>/dev/null || true)
     if [ "$_tool_sd_status" = running ] || [ "$_tool_sd_status" = degraded ]; then
-      env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-      env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-        ${pkgs.systemd}/bin/systemctl --user start --no-block magpie-install.service || true
+      _sd start --no-block magpie-install.service || true
     fi
   '';
 
+  systemd.user.services.magpie-install-magpie = mkToolUnit "magpie" "40min";
+  systemd.user.services.magpie-install-codex = mkToolUnit "codex" "20min";
+  systemd.user.services.magpie-install-pi = mkToolUnit "pi" "30min";
+
+  systemd.user.services.magpie-install-rtk = mkTaskUnit {
+    description = "异步安装/更新 RTK 并写入 Codex hook";
+    timeout = "30min";
+    script = rtkInstall;
+  };
+  systemd.user.services.magpie-install-bili = mkTaskUnit {
+    description = "异步安装 billion-context 并维护本机 MCP here 覆盖";
+    timeout = "30min";
+    script = biliInstall;
+  };
+  systemd.user.services.magpie-install-context-mode = mkTaskUnit {
+    timeout = "30min";
+    script = contextModeInstall;
+  };
+  systemd.user.services.magpie-install-s3 = mkTaskUnit {
+    description = "配置 Magpie S3 同步";
+    timeout = "10min";
+    script = s3Config;
+  };
+  systemd.user.services.magpie-install-update = mkTaskUnit {
+    description = "每日检查 Magpie 自更新";
+    timeout = "15min";
+    script = selfUpdateCheck;
+  };
+  systemd.user.services.magpie-install-services = mkTaskUnit {
+    description = "异步拉起 magpie/bili 相关用户服务";
+    timeout = "2min";
+    script = servicesStart;
+    after = [ "magpie-install-bili.service" ];
+  };
+  systemd.user.services.magpie-install-config = mkTaskUnit {
+    description = "异步收敛本机 hooks / 模型 / 思考档位投影";
+    timeout = "5min";
+    script = configProjection;
+    after = [
+      "magpie-install-bili.service"
+      "magpie-install-context-mode.service"
+      "magpie-install-s3.service"
+    ];
+  };
+
   systemd.user.services.magpie-install = {
     Unit = {
-      # 正在运行的补装任务不参与 Home Manager 的 sd-switch 切换：
-      # 该 oneshot 最长可跑 20 分钟，sd-switch 默认只等 120 秒，
-      # 重启它会让 rebuild 在 post-reload 阶段超时退出码 4。
+      # 主服务只做纯异步调度（缺失检查 + --no-block 触发独立单元，秒级返回），
+      # 真正下载/配置都在各自后台单元里，互不阻塞；keep-old 避免 sd-switch 干扰。
       X-SwitchMethod = "keep-old";
     };
     # 由 timer 拉起，不进入 default.target；否则 Home Manager 激活的 sd-switch
     # 会等待该 oneshot，超过 HM 的 5 分钟超时后整次用户配置切换失败。
     Service = {
       Type = "oneshot";
-      TimeoutStartSec = "20min";
+      TimeoutStartSec = "5min";
       ExecStart = pkgs.writeShellScript "install-magpie" ''
-        # 管道失败可见：writeShellScript 无 set -e/pipefail，curl 失败时管道
-        # 经 sh（空 stdin 退 0）会静默成功，必须显式 pipefail。
         set -o pipefail
-        NEED=0
         FAIL=0
+        ${toolPath}
+        ${sdSystemctl}
+        _ready() { [ -x "$1" ] && "$1" --version >/dev/null 2>&1; }
 
-          fi
-        }
-
-        # --version 同时挡住半截/损坏的旧二进制，避免“文件存在但不可执行”永久跳过安装。
-        MAGPIE_OK=0
-        if [ -x "$HOME/.local/bin/magpie" ] && "$HOME/.local/bin/magpie" --version >/dev/null 2>&1; then
-          MAGPIE_OK=1
+        # 1) 大工具缺失时交给各自独立后台单元，等它们完成后会回触本服务重跑
+        _MAGPIE_OK=0
+        if _ready "$HOME/.local/bin/magpie"; then
+          _MAGPIE_OK=1
         elif [ -e "$HOME/.local/bin/magpie" ]; then
           rm -f "$HOME/.local/bin/magpie"
         fi
-        [ "$MAGPIE_OK" = 1 ] || NEED=1
-
-        fi
-
-        CODEX_OK=0
-        if [ -x "$HOME/.local/bin/codex" ] && "$HOME/.local/bin/codex" --version >/dev/null 2>&1; then
-          CODEX_OK=1
-        fi
-        [ "$CODEX_OK" = 1 ] || NEED=1
-
-        fi
-
-        if [ "$NEED" = 1 ]; then
-
-          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:${pkgs.gawk}/bin:${pkgs.gnutar}/bin:${pkgs.gzip}/bin:${pkgs.curl}/bin:${pkgs.jq}/bin:${pkgs.zstd}/bin:${pkgs.openssl}/bin:$PATH"
-          export CODEX_NON_INTERACTIVE=true
-          echo "==> 后台补装 magpie（官方 install.sh）"
-          echo "--- HOME=$HOME"; ls -la "$HOME/.local/bin/" 2>/dev/null | head -5 || true
-
-          # mihomo 代理探测（127.0.0.1:7890 mix-port）。直连不可达的环境下
-          # 下载 usemagpie.ai / GitHub release；linger 启动早期可能尚未就绪。
-          proxy_args=
-          for i in 1 2 3; do
-            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
-              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
-              proxy_args="--proxy http://127.0.0.1:7890"
-              break
-            fi
-            [ "$i" = 3 ] || sleep 2
-          done
-
-          if [ "$MAGPIE_OK" = 0 ]; then
-            # --tui 强制终端版（TUI + CLI + Web UI），避免 NixOS 上探测
-            # GTK/WebKitGTK 或调用 apt/dnf/pacman/zypper。
-            ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
-              https://usemagpie.ai/install.sh | ${pkgs.coreutils}/bin/timeout 300 ${pkgs.bash}/bin/bash -s -- --tui $proxy_args \
-              || { echo "警告: magpie 安装失败，稍后自动重试（journalctl --user -u magpie-install）"; sleep 30; exit 1; }
+        if [ "$_MAGPIE_OK" = 0 ]; then
+          echo "==> 异步补装 magpie（magpie-install-magpie.service）"
+          _sd start --no-block magpie-install-magpie.service || FAIL=1
+        else
           fi
-
-          [ -x "$HOME/.local/bin/magpie" ] && "$HOME/.local/bin/magpie" --version >/dev/null 2>&1 \
-            || { echo "警告: magpie 安装完成但二进制不可用，稍后自动重试"; exit 1; }
-
-    # 模型路由时，优先使用本机官方发行版即可。禁止其后台再下载一份 2.1.337。
-        FAIL=1
-      fi
-    fi
-          fi
-
-          # Codex：Magpie 目前没有公开的 codex install 子命令，但登录钩子内置的
-          # 官方安装器就是下面的脚本。这里沿用同一来源，避免重复维护第二套逻辑。
-          if [ "$CODEX_OK" = 0 ]; then
-            rm -f "$HOME/.local/bin/codex"
-            echo "==> 由 Magpie 的官方 Codex 安装器补装 Codex CLI"
-            if ! ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 30 --retry 3 --retry-delay 3 --retry-max-time 60 --retry-all-errors -fsSL \
-              https://chatgpt.com/codex/install.sh | ${pkgs.coreutils}/bin/timeout 600 ${pkgs.bash}/bin/bash; then
-              echo "警告: 由 Magpie 安装服务补装 Codex 失败，稍后自动重试（journalctl --user -u magpie-install）"
-              FAIL=1
-            fi
-          fi
-          [ -x "$HOME/.local/bin/codex" ] \
-            || { echo "警告: Codex CLI 二进制未就绪，稍后自动重试"; FAIL=1; }
-
-          # （需要 openssl）与 sha256，二进制约 388MB 且下载易中断，失败重试。
-            for i in 1 2 3; do
-              if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
-                break
-              fi
-              sleep 10
-            done
           fi
         fi
+          if ! _ready "$HOME/.local/bin/$_tool"; then
+            echo "==> 异步补装 $_tool（magpie-install-$_tool.service）"
+            _sd start --no-block "magpie-install-$_tool.service" || FAIL=1
+          fi
+        done
 
-        # RTK：Magpie Library 的 Codex hook 要求 RTK ≥0.50；nixpkgs 的 0.41
-        # 既不支持 `hook codex`，也会被 ~/.local/bin 的官方安装覆盖。这里用
-        # 官方安装脚本落 ~/.local/bin，并让 Library 写入 Codex hook。
-        if [ -x "$HOME/.local/bin/magpie" ]; then
-          for i in 1 2 3; do
-            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
-              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
-              break
-            fi
-            [ "$i" = 3 ] || sleep 2
-          done
-          RTK_BIN="$HOME/.local/bin/rtk"
-          RTK_NEED=0
-          if [ -x "$RTK_BIN" ]; then
-            RTK_VERSION="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
-            RTK_NEED=$(printf '%s' "$RTK_VERSION" | ${pkgs.gawk}/bin/awk -F. '
-              NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 0; else print 1 }
-              END { if (NR == 0) print 1 }
-            ')
-          else
-            RTK_NEED=1
-          fi
-          if [ "$RTK_NEED" = 1 ]; then
-            echo "==> 安装支持 Codex hook 的 RTK（≥0.50）"
-            if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
-              https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh \
-              | ${pkgs.coreutils}/bin/timeout 300 ${pkgs.bash}/bin/bash; then
-              :
-            else
-              echo "警告: RTK 安装失败，稍后自动重试（journalctl --user -u magpie-install）"
-              FAIL=1
-            fi
-          fi
-          if [ -x "$RTK_BIN" ]; then
-            RTK_AFTER="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
-            RTK_NEW=$(printf '%s' "$RTK_AFTER" | ${pkgs.gawk}/bin/awk -F. '
-              NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 1; else print 0 }
-            ')
-            if [ "$RTK_NEW" = 1 ]; then
-              # 仅当 Codex 还没有 RTK hook 时才调用：该命令会套用共享 Library 的
-              # hooks（含 Windows bili hook），每次无条件调用都会写回再由 projector
-              # 清理，造成无意义的本地抖动。
-              if [ ! -f "$HOME/.codex/hooks.json" ] \
-                || ! ${pkgs.jq}/bin/jq -e '
-                  [(.hooks.PreToolUse // [])[] | .hooks // [] | .[] | .command // ""]
-                  | any(contains("rtk hook codex"))
-                ' "$HOME/.codex/hooks.json" >/dev/null 2>&1; then
-                "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
-              fi
-            fi
-          fi
-        fi
+        # 2) 非下载/配置类任务同样拆成独立后台单元；一次 start 在同一事务中，
+        #    由 config/services 单元的 After= 保证顺序（rtk/bili/context-mode/s3 之后）。
+        echo "==> 异步触发配置任务单元"
+        _sd start --no-block \
+          magpie-install-rtk.service \
+          magpie-install-bili.service \
+          magpie-install-context-mode.service \
+          magpie-install-s3.service \
+          magpie-install-update.service \
+          magpie-install-services.service \
+          magpie-install-config.service || FAIL=1
 
-        # （codex-* → Codex CLI，复用本机 Magpie 分组模型；gemini-*/kimi-* 待对应
-        # CLI 安装后可用）。uv tool 安装到 ~/.local/share/uv/tools，可执行软链落
-        # ~/.local/bin；用 nixpkgs 的 uv/python3 绝对路径，不依赖调用方 PATH。
-        # --prerelease=allow：0.8.4 依赖 fastmcp==3.0.0b1。
-        ANYTEAM_OK=0
-          ANYTEAM_OK=1
-        fi
-        if [ "$ANYTEAM_OK" = 0 ]; then
-          for i in 1 2 3; do
-            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
-              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
-              break
-            fi
-            [ "$i" = 3 ] || sleep 2
-          done
-            :
-          else
-            FAIL=1
-          fi
-        fi
-
-        # teammate 类型判定（上游 issue #88）；uv tool 重装/升级后自动重打。
-        ${anyteamCompat} || true
-
-        # billion-context 与 Magpie Library 集成：安装到 ~/.local，供本机
-        # hooks/MCP 的绝对路径使用；已安装时只确保 PATH 链接存在。
-        export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$PATH"
-        if [ -x "$HOME/.local/bin/magpie" ]; then
-          export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$PATH"
-          BILI_ROOT="$HOME/.local/lib/node_modules/billion-context"
-          if [ ! -f "$BILI_ROOT/dist/index.js" ]; then
-            mkdir -p "$HOME/.local/lib/node_modules"
-            echo "==> 安装 billion-context（供 bili hooks/MCP 使用）"
-            (cd /tmp && ${pkgs.nodejs}/bin/npm install --prefix "$HOME/.local" billion-context) || FAIL=1
-          fi
-          if [ -f "$BILI_ROOT/dist/index.js" ]; then
-            chmod +x "$BILI_ROOT/dist/index.js"
-            ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili"
-            ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili-proxy"
-            # MCP 的本机启动命令覆盖：`magpie library mcp here` 只改本机
-            # command/args，不写 shared 字段（S3 双向同步对比 shared），因此不会
-            # 覆盖其他设备的命令；仅在发现本机值缺失/变化时收敛，避免每轮都
-            # 重写 agent 配置。不要用 `magpie library mcp set ... env=...` 改共享
-            # env，那会随 S3 推到其他设备。
-            BILI_NODE="${pkgs.nodejs}/bin/node"
-            if ! "$HOME/.local/bin/magpie" library mcp show bili 2>/dev/null | ${pkgs.jq}/bin/jq -e \
-              --arg cmd "$BILI_NODE" --arg entry "$BILI_ENTRY" '
-                .command == $cmd and ((.args // []) == [$entry])
-              ' >/dev/null 2>&1; then
-              "$HOME/.local/bin/magpie" library mcp here bili "$BILI_NODE" "$BILI_ENTRY" >/dev/null 2>&1 || true
-            fi
-          fi
-          # atlassian 本机覆盖与 bili 安装解耦；home.file 软链未建立前先回退到构建产物
-          # 路径，switch 后自动收敛到稳定的 ~/.local/bin/mcp-atlassian-local。
-          ATL_LOCAL="$HOME/.local/bin/mcp-atlassian-local"
-          [ -x "$ATL_LOCAL" ] || ATL_LOCAL="${atlassianMcp}"
-          if [ -x "$ATL_LOCAL" ]; then
-            if ! "$HOME/.local/bin/magpie" library mcp show atlassian 2>/dev/null | ${pkgs.jq}/bin/jq -e \
-              --arg cmd "$ATL_LOCAL" '
-                .command == $cmd and ((.args // []) == [])
-              ' >/dev/null 2>&1; then
-              "$HOME/.local/bin/magpie" library mcp here atlassian "$ATL_LOCAL" >/dev/null 2>&1 || true
-            fi
-          fi
-        fi
-
-        # context-mode：npm CLI 装到 ~/.local/node_modules（挂在 persist 上，
-        # 不能原地 rename 替换挂载点 —— npm 会报 EBUSY），故装到临时 prefix
-        # 还需 `context-mode setup --yes --agents codex` 写 [hooks.state] 信任表
-        # （否则 SessionStart hook 为 untrusted 不执行）。全部幂等。
-        # npm CLI 与插件升级走网络且可能很慢，改为每天最多检查一次；缺失时仍立即
-        # 安装。否则每 30 分钟的补装会把 timer 触发的 oneshot 拖到 2 分钟以上，
-        # 在 rebuild 的 sd-switch 阶段造成超时。
-        CTX_UPDATE_STAMP="$HOME/.local/state/magpie/context-mode-update.stamp"
-        mkdir -p "$(dirname "$CTX_UPDATE_STAMP")"
-        CTX_UPDATE_DUE=1
-        if [ -f "$CTX_UPDATE_STAMP" ] \
-          && [ -n "$(find "$CTX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
-          CTX_UPDATE_DUE=0
-        fi
-        CTX_CLI="$HOME/.local/node_modules/context-mode/cli.mjs"
-        if [ ! -f "$CTX_CLI" ] || [ "$CTX_UPDATE_DUE" = 1 ]; then
-          for i in 1 2 3; do
-            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
-              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
-              break
-            fi
-            [ "$i" = 3 ] || sleep 2
-          done
-          echo "==> 安装/更新 context-mode（npm，经代理）"
-          CTX_TMP="$(mktemp -d)"
-          if (cd /tmp && ${pkgs.coreutils}/bin/timeout 300 ${pkgs.nodejs}/bin/npm install --prefix "$CTX_TMP" context-mode@latest) \
-            && [ -f "$CTX_TMP/node_modules/context-mode/cli.mjs" ]; then
-            mkdir -p "$HOME/.local/node_modules/context-mode"
-            cp -a "$CTX_TMP/node_modules/context-mode/." "$HOME/.local/node_modules/context-mode/"
-          else
-            echo "警告: context-mode 安装失败，稍后自动重试（journalctl --user -u magpie-install）"
-            [ -f "$CTX_CLI" ] || FAIL=1
-          fi
-          rm -rf "$CTX_TMP"
-        fi
-        if [ -f "$CTX_CLI" ]; then
-          chmod +x "$CTX_CLI"
-          ln -sfn "$CTX_CLI" "$HOME/.local/bin/context-mode"
-          # 必须先 `plugin marketplace update` 刷新 clone，否则 `plugin update`
-          # 看到的仍是旧清单（实测停在 2.2.22 不动）。
-            elif [ "$CTX_UPDATE_DUE" = 1 ]; then
-            fi
-          fi
-          # Codex 插件（官方 plugin 命令；已装则升级 marketplace + 重新信任 hooks）
-          if [ -x "$HOME/.local/bin/codex" ]; then
-            if ! "$HOME/.local/bin/codex" plugin list 2>/dev/null | grep -q 'context-mode@context-mode.*installed'; then
-              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin marketplace add mksglu/context-mode >/dev/null 2>&1 || true
-              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
-            elif [ "$CTX_UPDATE_DUE" = 1 ]; then
-              ${pkgs.coreutils}/bin/timeout 30 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
-            fi
-            if ! "$HOME/.local/bin/context-mode" doctor --agents codex >/dev/null 2>&1; then
-              ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
-            fi
-          fi
-          if [ "$CTX_UPDATE_DUE" = 1 ]; then
-            touch "$CTX_UPDATE_STAMP"
-          fi
-        fi
-
-        # GitNexus：代码知识图谱（MCP + skills + hooks）。CLI 用 pnpm 全局装入
-        # ~/.local/share/pnpm（已持久化），bin 落到 ~/.local/bin。MCP 经 Magpie
-        # Library 仅本机注册（--local），避免 S3 同步到未安装 GitNexus 的设备；
-        # settings.json 与 ~/.codex/hooks.json。升级走网络且可能很慢，24h 节流；
-        # 缺失时立即安装。全部幂等。
-        GNX_BIN="$HOME/.local/bin/gitnexus"
-        GNX_UPDATE_STAMP="$HOME/.local/state/magpie/gitnexus-update.stamp"
-        GNX_SETUP_MARKER="$HOME/.local/state/magpie/gitnexus-setup.version"
-        mkdir -p "$(dirname "$GNX_UPDATE_STAMP")"
-        GNX_UPDATE_DUE=1
-        if [ -f "$GNX_UPDATE_STAMP" ] \
-          && [ -n "$(find "$GNX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
-          GNX_UPDATE_DUE=0
-        fi
-        GNX_OK=0
-        if [ -x "$GNX_BIN" ] && "$GNX_BIN" --version >/dev/null 2>&1; then
-          GNX_OK=1
-        fi
-        if [ "$GNX_OK" = 0 ] || [ "$GNX_UPDATE_DUE" = 1 ]; then
-          for i in 1 2 3; do
-            if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
-              export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
-              break
-            fi
-            [ "$i" = 3 ] || sleep 2
-          done
-          echo "==> 安装/更新 gitnexus（pnpm 全局，经代理）"
-          GNX_PNPM="${pkgs.pnpm_10}/bin/pnpm"
-          if (cd /tmp && PATH="$HOME/.local/bin:$PATH" ${pkgs.coreutils}/bin/timeout 900 "$GNX_PNPM" --config.global-bin-dir="$HOME/.local/bin" add -g gitnexus@latest) \
-            && [ -x "$GNX_BIN" ] && "$GNX_BIN" --version >/dev/null 2>&1; then
-            GNX_OK=1
-          else
-            echo "警告: gitnexus 安装/更新失败，稍后自动重试（journalctl --user -u magpie-install）"
-            if [ -x "$GNX_BIN" ] && "$GNX_BIN" --version >/dev/null 2>&1; then
-              GNX_OK=1
-            else
-              GNX_OK=0
-              FAIL=1
-            fi
-          fi
-          if [ "$GNX_UPDATE_DUE" = 1 ] && [ "$GNX_OK" = 1 ]; then
-            touch "$GNX_UPDATE_STAMP"
-          fi
-        fi
-        if [ "$GNX_OK" = 1 ]; then
-          GNX_PNPM="${pkgs.pnpm_10}/bin/pnpm"
-          GNX_MODULES="$("$GNX_PNPM" --config.global-bin-dir="$HOME/.local/bin" root -g 2>/dev/null | tail -n 1)"
-          GNX_PKG="$(${pkgs.coreutils}/bin/readlink -f "$GNX_MODULES/gitnexus" 2>/dev/null || true)"
-          GNX_VERSION="$("$GNX_BIN" --version 2>/dev/null | head -n 1)"
-          GNX_NEED_SETUP=0
-          if [ -n "$GNX_VERSION" ] && [ "$(cat "$GNX_SETUP_MARKER" 2>/dev/null || true)" != "$GNX_VERSION" ]; then
-            GNX_NEED_SETUP=1
-          fi
-            || [ ! -f "$HOME/.agents/skills/gitnexus-exploring/SKILL.md" ] \
-            || [ ! -f "$HOME/.codex/hooks/gitnexus/gitnexus-hook.cjs" ]; then
-            GNX_NEED_SETUP=1
-          fi
-          if [ "$GNX_NEED_SETUP" = 1 ] && [ -d "$GNX_PKG/skills" ]; then
-            echo "==> 初始化 gitnexus（skills / hooks / MCP）"
-            GNX_SETUP_OK=1
-              mkdir -p "$dest"
-              for entry in "$GNX_PKG/skills"/*; do
-                [ -e "$entry" ] || continue
-                base="$(basename "$entry")"
-                case "$base" in
-                  *.md)
-                    name="$(basename "$entry" .md)"
-                    mkdir -p "$dest/$name" && cp -f "$entry" "$dest/$name/SKILL.md" || GNX_SETUP_OK=0
-                    ;;
-                  *)
-                    if [ -f "$entry/SKILL.md" ]; then
-                      mkdir -p "$dest/$base" && cp -a "$entry/." "$dest/$base/" || GNX_SETUP_OK=0
-                    fi
-                    ;;
-                esac
-              done
-            done
-            GNX_HOOK_OK=1
-              mkdir -p "$dest" || GNX_HOOK_OK=0
-              for helper in hook-lock.cjs hook-db-lock-probe.cjs win-rm-list-json.ps1 resolve-analyze-cmd.cjs registry-query.cjs; do
-              done
-              ${pkgs.python3}/bin/python3 - "$dest/gitnexus-hook.cjs" "$GNX_PKG/dist/cli/index.js" <<'PY' || GNX_HOOK_OK=0
-import json
-import pathlib
-import sys
-
-path = pathlib.Path(sys.argv[1])
-cli = sys.argv[2].replace("\\", "/")
-old = "let cliPath = path.resolve(__dirname, '..', '..', 'dist', 'cli', 'index.js');"
-new = "let cliPath = " + json.dumps(cli) + ";"
-text = path.read_text(encoding="utf-8")
-if old in text:
-    text = text.replace(old, new)
-elif new not in text:
-    raise SystemExit(f"gitnexus hook cliPath literal not found: {path}")
-path.write_text(text, encoding="utf-8")
-PY
-            done
-            if [ "$GNX_HOOK_OK" = 1 ]; then
-              merge_gnx_hook() {
-                cfg="$1"
-                cmd="$2"
-                if [ ! -f "$cfg" ]; then
-                  mkdir -p "$(dirname "$cfg")"
-                  umask 077
-                  printf '{}\n' > "$cfg"
-                  umask 022
-                fi
-                if ! ${pkgs.jq}/bin/jq -e . "$cfg" >/dev/null 2>&1; then
-                  echo "警告: $cfg 不是合法 JSON，跳过 gitnexus hook 注册"
-                  return 0
-                fi
-                tmp="$cfg.tmp.$$"
-                if ${pkgs.jq}/bin/jq --arg cmd "$cmd" '
-                  .hooks = (.hooks // {}) |
-                  .hooks.PreToolUse = (
-                    ((.hooks // {}).PreToolUse // []) as $a |
-                    if ([$a[]? | (.hooks // [])[]? | .command // ""] | map(select(contains("gitnexus-hook"))) | length) > 0
-                    then $a
-                    else $a + [{"matcher":"Grep|Glob|Bash","hooks":[{"type":"command","command":$cmd,"timeout":10,"statusMessage":"Enriching with GitNexus graph context..."}]}]
-                    end
-                  ) |
-                  .hooks.PostToolUse = (
-                    ((.hooks // {}).PostToolUse // []) as $a |
-                    if ([$a[]? | (.hooks // [])[]? | .command // ""] | map(select(contains("gitnexus-hook"))) | length) > 0
-                    then $a
-                    else $a + [{"matcher":"Bash","hooks":[{"type":"command","command":$cmd,"timeout":10,"statusMessage":"Checking GitNexus index freshness..."}]}]
-                    end
-                  )
-                ' "$cfg" > "$tmp"; then
-                  chmod --reference="$cfg" "$tmp" 2>/dev/null || chmod 600 "$tmp"
-                  mv "$tmp" "$cfg"
-                else
-                  rm -f "$tmp"
-                  GNX_HOOK_OK=0
-                  echo "警告: 写入 $cfg 的 gitnexus hook 失败"
-                fi
-              }
-              merge_gnx_hook "$HOME/.codex/hooks.json" "node '$HOME/.codex/hooks/gitnexus/gitnexus-hook.cjs'"
-            else
-              echo "警告: gitnexus hook 安装失败，跳过注册（下次重试）"
-            fi
-            if [ "$GNX_SETUP_OK" = 1 ] && [ "$GNX_HOOK_OK" = 1 ]; then
-              printf '%s\n' "$GNX_VERSION" > "$GNX_SETUP_MARKER"
-            fi
-          fi
-          if [ -x "$HOME/.local/bin/magpie" ]; then
-            GNX_MCP_JSON="$("$HOME/.local/bin/magpie" library mcp show gitnexus 2>/dev/null || true)"
-            if ! printf '%s' "$GNX_MCP_JSON" | ${pkgs.jq}/bin/jq -e '.name == "gitnexus"' >/dev/null 2>&1; then
-                || echo "警告: 注册 gitnexus MCP 失败（稍后重试）"
-            else
-              if ! printf '%s' "$GNX_MCP_JSON" | ${pkgs.jq}/bin/jq -e --arg cmd "$GNX_BIN" '.command == $cmd and ((.args // []) == ["mcp"])' >/dev/null 2>&1; then
-                "$HOME/.local/bin/magpie" library mcp rm gitnexus >/dev/null 2>&1 || true
-                  || echo "警告: 更新 gitnexus MCP 失败（稍后重试）"
-              else
-                if ! printf '%s' "$GNX_MCP_JSON" | ${pkgs.jq}/bin/jq -e '.local == true' >/dev/null 2>&1; then
-                  "$HOME/.local/bin/magpie" library mcp local gitnexus on >/dev/null 2>&1 || true
-                fi
-                fi
-              fi
-            fi
-          fi
-        fi
-
-
-        # 本机 hooks 投影：在 S3/Library 回写后再次清理 Windows bili hook。
-        PATH="$HOME/.local/bin:/run/current-system/sw/bin:$PATH"
-        ${hookProjector}
-
-        # S3 同步配置：凭据来自 sops 解密的 /run/secrets（owner=mainUser）。
-        # magpie s3 on 拒绝在 argv 接收 secret/passphrase；stdin 第一行是
-        # secret-access-key，第二行是同步加密 passphrase。
-        S3_AK="/run/secrets/magpie-s3-access-key-id"
-        S3_SK="/run/secrets/magpie-s3-secret-access-key"
-        S3_BUCKET="/run/secrets/magpie-s3-bucket"
-        S3_ENDPOINT="/run/secrets/magpie-s3-endpoint"
-        S3_PASS="/run/secrets/magpie-sync-passphrase"
-        if [ -x "$HOME/.local/bin/magpie" ] && [ -r "$S3_AK" ] && [ -r "$S3_SK" ] && [ -r "$S3_BUCKET" ] && [ -r "$S3_ENDPOINT" ] && [ -r "$S3_PASS" ]; then
-          S3_URL="s3://$(cat "$S3_BUCKET")"
-          S3_ENDPOINT_VALUE="$(cat "$S3_ENDPOINT")"
-          S3_AK_VALUE="$(cat "$S3_AK")"
-          S3_SK_VALUE="$(cat "$S3_SK")"
-          S3_PASS_VALUE="$(cat "$S3_PASS")"
-          S3_STATE="$(printf '%s\n' "$S3_URL" "$S3_ENDPOINT_VALUE" "$S3_AK_VALUE" "$S3_SK_VALUE" "$S3_PASS_VALUE" | ${pkgs.coreutils}/bin/sha256sum | cut -d' ' -f1)"
-          S3_MARKER="$HOME/.local/state/magpie/s3-config.sha256"
-          mkdir -p "$(dirname "$S3_MARKER")"
-          if [ -r "$HOME/.config/magpie/sync.json" ] \
-            && ${pkgs.jq}/bin/jq -e --arg url "$S3_URL" --arg endpoint "$S3_ENDPOINT_VALUE" --arg user "$S3_AK_VALUE" \
-              '.url == $url and .endpoint == $endpoint and .user == $user' \
-              "$HOME/.config/magpie/sync.json" >/dev/null 2>&1 \
-            && [ "$(cat "$S3_MARKER" 2>/dev/null || true)" = "$S3_STATE" ]; then
-            echo "==> Magpie S3 同步配置已是最新"
-          else
-            echo "==> 配置 Magpie S3 同步"
-            if printf '%s\n%s\n' "$S3_SK_VALUE" "$S3_PASS_VALUE" | \
-              "$HOME/.local/bin/magpie" s3 on "$S3_URL" \
-                endpoint="$S3_ENDPOINT_VALUE" \
-                access-key-id="$S3_AK_VALUE" \
-                region=auto; then
-              printf '%s\n' "$S3_STATE" > "$S3_MARKER"
-            else
-              echo "警告: Magpie S3 同步配置失败（journalctl --user -u magpie-install）"
-              FAIL=1
-            fi
-          fi
-        fi
-
-        # magpie 自更新兜底: 服务单元不再用 DISABLE_AUTOUPDATER 钉版本，网关自身会
-        # 轮询新版；这里每天最多主动确认一次（timer 每 30 分钟触发，用戳文件节流）。
-        # `magpie update` 把新版装到 ~/.local/bin 并让网关在 in-flight 请求结束后重启，
-        # 不会 --force 打断进行中的会话。
-        UPD_STAMP="$HOME/.local/state/magpie/self-update.stamp"
-        mkdir -p "$(dirname "$UPD_STAMP")"
-        UPD_LAST="$(${pkgs.coreutils}/bin/cat "$UPD_STAMP" 2>/dev/null || true)"
-        case "$UPD_LAST" in "" | *[!0-9]*) UPD_LAST=0 ;; esac
-        UPD_NOW="$(${pkgs.coreutils}/bin/date +%s)"
-        if [ -x "$HOME/.local/bin/magpie" ] && [ "$((UPD_NOW - UPD_LAST))" -gt 86400 ]; then
-          if ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/7890' 2>/dev/null; then
-            export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
-          fi
-          echo "==> 检查 magpie 自更新"
-          UPD_OUT="$("$HOME/.local/bin/magpie" update check 2>&1 || true)"
-          case "$UPD_OUT" in
-            *" is out"*)
-              echo "==> $UPD_OUT"
-              "$HOME/.local/bin/magpie" update \
-                || echo "警告: magpie 自更新失败（下次 timer 重试）" ;;
-            *)
-              echo "==> magpie 已是最新" ;;
-          esac
-          printf '%s\n' "$UPD_NOW" > "$UPD_STAMP"
-        fi
-
-        # 首次启动时 magpie.service / bili-proxy*.service 因二进制尚不存在而被
-        # ConditionPathExists 跳过；二进制就绪后在此补拉起。--no-block 避免依赖等待。
-        systemctl --user start magpie.service --no-block || true
-        systemctl --user start bili-proxy.service bili-proxy-codex.service --no-block || true
-        # 不再由 timer 自动覆盖。
-        if [ -x "$HOME/.local/bin/magpie" ]; then
-          # 避免同步回写把本机档位改回其他值。
-        fi
-        # S3 首次同步或 Library 回写可能把 Windows bili hooks 再写进本机
-        ${hookProjector} || true
-        # S3 同步可能回写 billion-context.json；hookWatch 也会监听该文件变化收敛。
-        ${biliGuards} || echo "警告: bili 压缩守卫投影失败（稍后由 watcher 重试）"
         if [ "$FAIL" = 1 ]; then
-          sleep 30
+          echo "警告: 部分异步单元触发失败（下次 timer 重试）"
           exit 1
         fi
       '';
@@ -1397,15 +1251,6 @@ PY
 
   # Magpie 没有 per-machine hook override，因此用轻量路径监视服务把本机投影
   # 重新收敛，不改共享 library.json，也不影响其他设备。
-  systemd.user.services.magpie-hooks-project = {
-    Unit.Description = "清理 S3 Library 回写的 Windows bili hooks";
-    Service = {
-      Type = "oneshot";
-      ExecStart = hookProjector;
-    };
-    Install.WantedBy = [ ];
-  };
-
   systemd.user.services.magpie-hooks-watch = {
     Service = {
       Type = "simple";
@@ -1416,41 +1261,7 @@ PY
     Install.WantedBy = [ "default.target" ];
   };
 
-  systemd.user.services.bili-proxy = {
-    Unit = {
-      After = [ "network.target" ];
-      ConditionPathExists = "%h/.local/lib/node_modules/billion-context/dist/index.js";
-    };
-    Service = {
-      Type = "simple";
-      Restart = "always";
-      RestartSec = 3;
-      KillSignal = "SIGTERM";
-      # 活跃会话下 bili 关闭要收尾请求并回刷 WAL；实测 20s 会被 systemd SIGKILL，
-      # 给足以避免 rebuild 时强杀导致 index.db/WAL 停在进行中的状态。
-      TimeoutStopSec = 60;
-    };
-    Install.WantedBy = [ "default.target" ];
-  };
-
-  systemd.user.services.bili-proxy-codex = {
-    Unit = {
-      Description = "billion-context proxy for Codex (user zone 8788)";
-      After = [ "network.target" ];
-      ConditionPathExists = "%h/.local/lib/node_modules/billion-context/dist/index.js";
-    };
-    Service = {
-      Type = "simple";
-      ExecStart = biliDaemon "8788" "codex";
-      Restart = "always";
-      RestartSec = 3;
-      KillSignal = "SIGTERM";
-      # 活跃会话下 bili 关闭要收尾请求并回刷 WAL；实测 20s 会被 systemd SIGKILL，
-      # 给足以避免 rebuild 时强杀导致 index.db/WAL 停在进行中的状态。
-      TimeoutStopSec = 60;
-    };
-    Install.WantedBy = [ "default.target" ];
-  };
+  systemd.user.services.bili-proxy-codex = biliProxyUnit "Codex" "8788" "codex";
 
   systemd.user.services.magpie = {
     Unit = {

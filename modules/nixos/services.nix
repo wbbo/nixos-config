@@ -1,5 +1,19 @@
 # 系统服务:SSH / 蓝牙 / 电源 / nix-ld
-{ ... }:
+{ pkgs, ... }:
+let
+  # GTK3 + WebKitGTK 4.1 及其完整运行时库闭包：magpie 是 glibc 预编译二进制，
+  # 经 nix-ld 加载时整个运行时库闭包都必须在 NIX_LD_LIBRARY_PATH 里。
+  magpieNixLdLibs = pkgs.runCommand "magpie-nix-ld-libs" { } ''
+    mkdir -p $out/lib
+    while IFS= read -r p; do
+      [ -d "$p/lib" ] || continue
+      for f in "$p"/lib/*; do
+        [ -e "$f" ] || continue
+        ln -sfn "$f" "$out/lib/''${f##*/}"
+      done
+    done < ${pkgs.closureInfo { rootPaths = [ pkgs.webkitgtk_4_1 pkgs.gtk3 ]; }}/store-paths
+  '';
+in
 {
   services.openssh.enable = true;
   # ⚠ openFirewall 默认 true 会把 22 偷偷加回 networking.firewall.allowedTCPPorts
@@ -51,7 +65,16 @@
     HandleLidSwitchDocked = "ignore";
   };
 
-  # nix-ld: 提供 /lib /lib64 真实 glibc 加载器兼容, 让非 NixOS 二进制
-  # (如 VS Code Remote-SSH 的 vscode-server) 能运行
+  # nix-ld: 提供 /lib /lib64 真实 glibc 加载器兼容, 让非 NixOS 二进制能运行。
+  # magpie 带 GUI 的预编译二进制另需 GTK3 + WebKitGTK 4.1 运行时库闭包。
   programs.nix-ld.enable = true;
+  programs.nix-ld.libraries = [ magpieNixLdLibs ];
+
+  # 官方 install.sh 在 NixOS 上无发行版包管理器且 ldconfig -p 读不到缓存，
+  # 仅靠 /usr/lib 等目录探测运行库；补两个探测点，使无参数安装默认选
+  # 带 GUI 的 magpie（运行时实际加载仍走 nix-ld）。
+  systemd.tmpfiles.rules = [
+    "L+ /usr/lib/libwebkit2gtk-4.1.so.0 - - - - ${magpieNixLdLibs}/lib/libwebkit2gtk-4.1.so.0"
+    "L+ /usr/lib/libgtk-3.so.0 - - - - ${magpieNixLdLibs}/lib/libgtk-3.so.0"
+  ];
 }

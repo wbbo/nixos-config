@@ -59,18 +59,13 @@
       # 重装(@root 重建)后保留, 补装用户服务"缺失才下载"不再触发, 消除下载依赖;
       ".local/bin"
       ".codex"
+      # pi（pi-coding-agent）npm 安装前缀（~/.local/bin/pi 软链指向其 dist/cli.js）
+      ".local/share/pi"
       # magpie 配置、provider、用量、日志与库数据
       ".config/magpie"
       ".cache/magpie"
       ".local/state/magpie"
       ".local/share/magpie"
-      # 的 venv 与依赖装在这里，~/.local/bin 下只放软链；不持久化每次重启都得
-      # 由 magpie-install 服务重新下载安装。
-      # 迁移要点（2026-12-18 踩过）: 首次加此项时 impermanence 只创建空的
-      # /persist/home/<user>/.local/share/uv，挂载后 @root 侧已有 venv 立即被
-      # /persist/home/<user>/.local/share/uv（@root 位于 /mnt/btrfs-root/@root）
-      # 再 rebuild/switch；与 Documents / Steam 等其它新持久化目录同理。
-      ".local/share/uv"
       # Winc 编辑器配置与扩展/主题数据（配置为实体文件，运行时会被原子写回）
       ".config/winc"
       # billion-context：二进制安装 + hooks/MCP 状态与缓存（重装后不丢插件）
@@ -82,10 +77,6 @@
       # 本体与 ~/.context-mode（索引/统计）；补装由 magpie-install 负责。
       ".local/node_modules/context-mode"
       ".context-mode"
-      # GitNexus：全局注册表（~/.gitnexus/registry.json）、LadybugDB 扩展缓存
-      ".gitnexus"
-      ".lbdb"
-      ".agents/skills"
       # fcitx5/rime 输入法数据整目录持久化: userdb=词频/自造词, sync=词库
       # 快照, user.yaml/installation.yaml=方案选择与同步设备身份
       # (installation_id 变了会被 sync 当新设备)。整目录 bind 取代原先
