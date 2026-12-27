@@ -20,7 +20,7 @@ bind (`.local/share/fcitx5/rime`), 文件级 bind 竞态不复存在, 详见 mod
 
 **现象**: `./build.sh` **半激活失败** —— NixOS 侧切换成功, 只有
 `home-manager-wbb.service` 报 `Existing file '~/.config/systemd/user/
-cc-switch-install.service' would be clobbered`, `switch-to-configuration` 退出码 4,
+<旧安装单元>.service' would be clobbered`, `switch-to-configuration` 退出码 4,
 **用户态配置全部未生效, 而系统看起来"没报大错"**。
 
 **根因**: journal 显示 2026-09-09 18:24:28 排查**当时另一次** HM 激活失败
@@ -31,7 +31,7 @@ HM 拒绝覆盖 (这是保护手写单元不被误删的机制)。
 
 **为什么潜伏 5 天才引爆** (最反直觉的一环): HM 的链接检查是**增量**的 —— 只对
 「跨代际内容有变化」的路径执行。该单元内容直到 09-14 才变动:
-`bb33b54` 更新 flake inputs → nixpkgs rev 变更 → `install-cc-switch`（当时版本）的
+`bb33b54` 更新 flake inputs → nixpkgs rev 变更 → 当时某个旧安装服务（已移除）的
 `writeShellScript` 所引用依赖 (curl/tar/gzip/zstd/jq) 的 store 路径全变 → 新 hash →
 单元内容变化 → 12:12 首次构建尝试重链, 撞上实体文件。**触发条件是「内容变化」而非
 「文件存在」**, 所以它本质是定时炸弹: 埋下后静默, 直到某次 `nix flake update` 后的
@@ -168,12 +168,12 @@ fzf 里空选取消 (无匹配直接 Enter) 时, 命令行整行消失。
 无匹配三场景分别复现"前 2 字符重复"与"整行消失", 修复后全部正确; 修复前后
 fish_history 与执行结果均干净 —— 再次确认问题只在渲染层。
 
-2026-10-10 VSCode Remote-SSH 报 `EROFS: read-only file system, open '~/.ssh/config'` 的根因与修复 ——
+2026-10-10 远程 SSH 客户端写入 `~/.ssh/config` 报 `EROFS: read-only file system, open '~/.ssh/config'` 的根因与修复 ——
 
-**现象**: VSCode 用 Remote-SSH 连接其他设备时弹窗: 命令 "Remote-SSH: 连接到主机..."
+**现象**: 远程 SSH 客户端连接其他设备时弹窗: 命令 "连接到主机..."
 导致错误 / 发生了系统错误 (EROFS: read-only file system, open '/home/wbb/.ssh/config')。
 
-**根因**: Remote-SSH 在"连接到主机/添加主机"流程会 open(O_WRONLY) 追写
+**根因**: 远程 SSH 客户端在"连接到主机/添加主机"流程会 open(O_WRONLY) 追写
 `~/.ssh/config` 的 Host 段, 而 HM 的 `programs.ssh` 把 `~/.ssh/config` **软链到
 只读 nix store** (`/nix/store/...-home-manager-files/.ssh/config`) —— 任何写入必
 EROFS。只读软链是 HM 的通用行为, 只在「应用需要写配置」时暴露。
@@ -190,7 +190,7 @@ EROFS。只读软链是 HM 的通用行为, 只在「应用需要写配置」时
 权威源哲学), 但「远程主机随时变化」的真实场景下, 每加一台设备都要改 ssh.nix +
 rebuild 太硬。改为分层:
 - **`~/.ssh/config` (可写实体主文件, 运行时区)**: 首行
-  `Include /home/<user>/.ssh/config.hm`, 其余是运行时增删的 Host (VSCode
+  `Include /home/<user>/.ssh/config.hm`, 其余是运行时增删的 Host (客户端
   "Add New SSH Host" / 手动追加) —— **跨 rebuild/重启持久保留**;
 - **`~/.ssh/config.hm` (只读声明式片段)**: settings 渲染 (含 `"*"` 默认段),
   改 ssh.nix → rebuild 即生效 —— 声明式与运行时两部分互不打架;

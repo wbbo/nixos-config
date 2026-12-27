@@ -17,7 +17,7 @@
     # noctaliaPkg (带本地补丁的 noctalia 包) 的定义, 供上面 noctalia.nix 与本文件共用
     ./programs/noctalia-package.nix
     ./programs/neovim.nix
-    ./programs/vscode.nix
+    ./programs/winc.nix
     ./programs/magpie.nix
     ./programs/udiskie.nix
     ./programs/java.nix

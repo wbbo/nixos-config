@@ -52,7 +52,7 @@ in
   # 雾凇拼音 Rime 配置
   # - __include 加载雾凇默认方案(词库/双拼/schema/标点/Lua 脚本)
   # - 默认 schema 为 rime_ice (雾凇拼音全拼)
-  # - switcher 呼出热键: Ctrl+` 与 VSCode 终端面板冲突, 改用 Ctrl+Alt+Shift+F4
+  # - switcher 呼出热键: Ctrl+` 与终端面板快捷键冲突, 改用 Ctrl+Alt+Shift+F4
   # - 候选翻页键: 雾凇默认的 - / = 保留, 另追加 , / . (两套并存)。
   #   用 @after 索引插入而非直接写 bindings: rime 对 key_binder/bindings 这类
   #   按键表是整体替换式 patch (实测 librime 1.16.1: 连 "/+" 追加语法也是整体

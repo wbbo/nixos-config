@@ -16,11 +16,11 @@
 {
   # ssh 客户端配置 (**混合模式**, 2026-10-10):
   #   ~/.ssh/config    可写实体主文件 (运行时区) —— 首行 Include 声明式片段,
-  #                    其余为 VSCode "Add New SSH Host" / 手动追加的 Host,
+  #                    其余为 SSH 客户端 "Add New SSH Host" / 手动追加的 Host,
   #                    **跨 rebuild/重启持久保留** (远程设备随时变化);
   #   ~/.ssh/config.hm 只读声明式片段 —— 本文件 settings 渲染 (含 "*" 默认段),
   #                    rebuild 即更新。
-  # 起因: Remote-SSH 连接/添加主机时 open(O_WRONLY) 写 ~/.ssh/config, 撞
+  # 起因: 远程 SSH 客户端连接/添加主机时 open(O_WRONLY) 写 ~/.ssh/config, 撞
   # HM 的只读 store 软链报 `EROFS: read-only file system, open '~/.ssh/config'`。
   # github.com 重写到 ssh.github.com:443 —— mihomo TUN (fake-ip) 下 22 端口
   # 被拦 (实测 Connection closed by 198.18.0.5), 443 放行; 仓库既有 remote
@@ -58,7 +58,7 @@
   # 重定向 HM 生成物落点 (config.hm), 让 ~/.ssh/config 本体成为「用户侧文件」
   # (HM 不再软链/管理它)。激活钩子只做 **seed + 自愈**, 不覆盖内容:
   #   - 缺失 (首装) / 仍是旧软链 (修复前代际) / Include 行被外部工具抹掉
-  #     (极端: VSCode 整体重写文件) → 重建为 seed 版 (单行 Include);
+  #     (极端: 客户端整体重写文件) → 重建为 seed 版 (单行 Include);
   #   - 其余时间不碰文件 → 运行时新增的条目持久保留。
   # 声明式更新不经钩子: config.hm 每次激活由 HM 更新, 改上方 settings 即生效。
   # 顺序语义 (OpenSSH first-match wins): Include 展开在前, 运行时追加的块在后

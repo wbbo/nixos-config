@@ -1,4 +1,4 @@
-# Winc —— Rust 原生桌面编辑器（替代 VS Code；官方 AppImage 拆包安装）
+# Winc —— Rust 原生桌面编辑器（官方 AppImage 拆包安装）
 # Linux 实际配置路径是 ~/.config/winc/config.json；参考 Windows 的
 # winc-settings.json，由激活钩子深度合并，保留 Winc 运行时写入的未知字段。
 { pkgs, lib, config, ... }:
