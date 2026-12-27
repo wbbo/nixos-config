@@ -1,36 +1,75 @@
 # Repository Guidelines
 
+## Project Overview
 
-## Project Structure & Module Organization
+
+## Architecture & Data Flow
+
+- 入口链：`flake.nix` → `nixosConfigurations.nixos` → `hosts/default/configuration.nix`（导入全部模块）→ `modules/nixos/default.nix`（系统模块）+ Home Manager（`user = import ../../modules/home`，`modules/home/default.nix` 聚合 `niri`、`programs/*.nix`、`persist.nix`）。
+- `flake.nix` 通过 `specialArgs = { inherit inputs; hostName; }` 传参；HM 通过 `extraSpecialArgs = { inherit (inputs) noctalia; mainUser = config.mainUser; }` 获取用户与 `noctaliaPkg`（`_module.args`）。用户/主机名统一走 `config.mainUser` 与 `hostName`，禁止硬编码。
+- `hosts/default/local.nix` 可选：本机非机密定制，覆盖 `mainUser = lib.mkForce "wbb"`、`hostName`、`dataDisk.dirs`、可选 NVIDIA、机器专属激活钩子。
+- 模块导入顺序敏感：impermanence **必须在 home-manager NixOS 模块之后**；HM 激活钩子（`lib.hm.dag.entryAfter`）决定配置投影时机。
+- 持久化：disko（`hosts/default/disks.nix`）建 `@root` / `@nix` / `@persist` / `@swap` 与嵌套 `@persist/.snapshots`；系统级 `modules/nixos/persist.nix` + 用户级 `modules/home/persist.nix` 显式列出持久化目录（`hideMounts = true`）。额外数据盘不写入 `disks.nix`（安装会把它一起格式化）：`modules/nixos/data-disk.nix` 自动挂载 `LABEL=data*` 到 `/persist/extra/<LABEL>`；`dataDisk.dirs` 将家目录 bind 到数据盘（该目录不再受 snapper 快照保护）。
+- Secrets：`modules/nixos/secrets.nix` 用 SSH host key 解密 `secrets/secrets.yaml` 到 `/run/secrets/*`；消费方包括 `github-netrc`、作者化执行部署、mihomo、magpie S3 等。`secrets/secrets.template.yaml` 是明文模板，`secrets.yaml` 必须保持 sops 密文。
+
+## Key Directories
 
 - `flake.nix` — 入口：`hostName`/`hostDir` 与 `nixosConfigurations.nixos`。
-- `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（`adapt-hardware.sh` 生成并还原）、`local.nix`（本机非机密定制）。
-- `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入。
-- `modules/home/` — Home Manager 模块；程序配置位于 `programs/<name>.nix`。
-- `scripts/` — `install.sh`（Live ISO 安装）、`adapt-hardware.sh`（硬件适配）、`common.sh`；`patches/` 存放补丁。
+- `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（`adapt-hardware.sh` 生成并还原，勿手改）、`local.nix`（本机非机密定制）。
+- `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入；涵盖网络、硬件、桌面、登录、secrets、snapper、data-disk、mihomo、虚拟化、nix-ld 等（如 `modules/nixos/networking.nix`）。
+- `modules/home/` — Home Manager 模块；桌面/应用配置位于 `programs/<name>.nix`（如 `modules/home/programs/git.nix`），`persist.nix` 是用户级持久化清单。
+- `scripts/` — `install.sh`（Live ISO 安装）、`adapt-hardware.sh`（硬件适配）、`common.sh`（共享函数）。
+- `patches/` — 上游补丁（如 `spice-gtk-wayland-mouse.patch`），经 overlay/`overrideAttrs` 应用。
 - `secrets/` — `secrets.template.yaml` 明文模板与 `secrets.yaml`（sops 密文）。
-- `doc/` — 方案与记录：`ai-coding.md`、`fix-history.md`、`wework.md`。
+- `doc/` — 方案与记录：`ai-coding.md`（Magpie/AI 工具链）、`fix-history.md`（根因与修复记录）、`wework.md`（微信/Wine 适配）。
+- `mihomo/` — 代理配置与规则集（部分为上游产物，不要随手改）。
 
-## Build, Test, and Development Commands
+## Development Commands
 
-- `./build.sh` — 先做硬件适配（构建后由 `trap` 还原），再 `nixos-rebuild switch`；日常改配置用这个。
-- `nixos-rebuild build --flake .#nixos` — 只构建不切换，用于验证。
-- `nix flake update [input]` — 更新全部或单个 flake input。
-- `sudo ./scripts/install.sh --disk /dev/sda` — Live ISO 全新安装（清空目标盘）。
-- 无需单独执行 `home-manager switch`：HM 已通过 NixOS 模块集成。
+```bash
+./build.sh                              # 日常改配置用这个：先做硬件适配（构建后由 trap 还原），再 nixos-rebuild switch
+./build.sh -d /dev/sda                  # Live CD 下自动转 scripts/install.sh；已装系统传参给 nixos-rebuild
+nixos-rebuild build --flake .#nixos     # 只构建不切换，用于验证
+nix flake update [input]                # 更新全部或单个 flake input
+sudo ./scripts/install.sh --disk /dev/sda   # Live ISO 全新安装（清空目标盘；-f 跳过确认）
+bash -n scripts/*.sh                    # 修改 shell 脚本后的语法校验
+git diff --check                        # 提交前空白/冲突检查
+systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用户单元
+```
 
-## Coding Style & Naming Conventions
+无需单独执行 `home-manager switch`：HM 已通过 NixOS 模块集成；`build.sh` 负责构建期硬件适配的备份与还原。
 
-- Nix 使用 2 空格缩进；文件名与用途一致（`modules/home/programs/git.nix`、`modules/nixos/networking.nix`）。
-- 注释与文档使用简体中文；用户名/主机名统一走 `config.mainUser` 与 `hostName`，禁止硬编码。
-- Shell 脚本使用 `set -euo pipefail`，依赖命令写成 Nix store 绝对路径。
-- 仓库无独立 formatter/lint 配置；改动 `*.sh` 后运行 `bash -n` 校验语法。
+## Code Conventions & Common Patterns
 
-## Testing Guidelines
+- **参数与选项**：模块参数常写 `{ config, lib, pkgs, ... }`；自定义选项放 `options`，配置放 `config = { ... }`。覆盖优先级：普通字面量 > `lib.mkDefault`；本机覆盖集中在 `local.nix` 用 `lib.mkForce`。
+- **服务/脚本**：`pkgs.writeShellApplication` 优先（配 `runtimeInputs`）；嵌入 Nix 的 `writeShellScript` 无自动 PATH，依赖命令必须写成 Nix store 绝对路径（`${pkgs.*}/bin/...`），注意 `''${VAR}` 转义。脚本遵循 `set -euo pipefail`，可复用 `scripts/common.sh` 的 `info/warn/die`。
+- **激活钩子**：`lib.hm.dag.entryAfter [ "writeBoundary" | "linkGeneration" | "reloadSystemd" ]`；涉及运行时生成文件用幂等 seed + 自愈/原子写（mktemp + rename），不要无条件覆盖或用 `cp` 把 store 文件复制进 `$HOME`（实体文件 clobber 雷区，`build.sh` 有 `preflight_hm_clobber` 预检）。
+- **文件管理**：`xdg.configFile.<path>.source` 管理声明式文件；应用会重写且 HM 易冲突的文件用激活钩子或 `force = true`（`niri/config.kdl`、`fcitx5/*`、`firefox` 搜索等）。
+- **持久化/数据盘**：新增家目录持久化写入 `modules/home/persist.nix`；用 `dataDisk.dirs` 迁移时必须同时保留 `persist.nix` 条目；`hideMounts = true` 的 gvfs 隐藏仅对新挂载生效，改动需重启。
+- **不可变约定**：不要改 `system.stateVersion = "26.05"` 与 HM `home.stateVersion = "26.05"`；不要手改 `hosts/default/hardware-configuration.nix`（`scripts/adapt-hardware.sh` 自动生成与还原）；不要把额外数据盘写进 `disks.nix`；NVIDIA 的 `hardware.nvidia.package` 与 `open` 成对覆盖。
+- **隐藏约束**：sops 禁止提交明文 secret；`systemd` 异步安装单元用 `X-SwitchMethod = "keep-old"` 且不挂 `default.target`，避免触发 `sd-switch` 超时；`session-lang` 刻意不加 `RemainAfterExit`；`mihomo/` 与上游规则集改动前先确认是否生成物。
+- **Shell**：Shell 脚本使用 `set -euo pipefail`，依赖命令写成 Nix store 绝对路径；改动 `*.sh` 后运行 `bash -n` 校验语法。
 
-- 项目没有自动化测试套件，以构建验证为主：`nixos-rebuild build --flake .#nixos`；提交前运行 `git diff --check`。
-- 涉及系统/服务的行为改动需 `./build.sh` 实机切换，并检查 `systemctl --user --failed` 与 `journalctl --user -u <unit>`。
-- 不要手工修改 `hosts/default/hardware-configuration.nix`（由 `scripts/adapt-hardware.sh` 自动生成与还原）。
+## Important Files
+
+- `flake.nix` — inputs/outputs、hostName/hostDir/system、disko 包导出。
+- `hosts/default/configuration.nix` — 系统入口，disko/sops-nix/HM/impermanence 接线。
+- `hosts/default/disks.nix` — GPT + btrfs 子卷布局，swapfile 模板（`DISK_DEVICE_PLACEHOLDER` 由安装器替换）。
+- `hosts/default/hardware-configuration.nix` — `scripts/adapt-hardware.sh` 生成并还原，禁止手工修改。
+- `hosts/default/local.nix` — 本机覆盖、`dataDisk.dirs`、可选 NVIDIA、本地激活钩子。
+- `modules/nixos/default.nix` / `modules/home/default.nix` — 系统与 HM 模块聚合入口。
+- `modules/nixos/secrets.nix`、`modules/nixos/persist.nix`、`modules/nixos/data-disk.nix`、`modules/nixos/snapper.nix` — 核心基础设施。
+- `modules/home/persist.nix` — 用户级持久化唯一清单。
+- `modules/home/programs/magpie.nix` — AI 工具异步安装/配置投影/S3 同步/监控链。
+- `build.sh`、`scripts/install.sh`、`scripts/adapt-hardware.sh`、`scripts/common.sh` — 构建与安装入口。
+- `README.md`、`doc/ai-coding.md`、`doc/fix-history.md`、`doc/wework.md` — 安装流程、工具链与历史踩坑；改相关模块前先读对应文档。
+
+## Runtime/Tooling Preferences
+
+- **运行时**：NixOS 26.11 + flakes（`nix-command`/`flakes` 已启用），系统 `x86_64-linux`；`nixpkgs`/`home-manager` 锁定 26.11；`noctalia` 刻意不跟随 nixpkgs（独立 pin，避免 quickshell/luau API 不兼容）；`impermanence` 使用自身 nixpkgs/HM 输入。
+- **工具链**：无 nixfmt/lint/formatter 配置（仓库无独立 formatter/lint 配置）；shell 语法用 `bash -n`；补丁放 `patches/` 并经 `overrideAttrs`/overlay 应用。
+- **Magpie 端口**：网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`（key 在 `~/.config/magpie/web.env`）；S3 同步是共享配置权威源，本机只做本地投影收敛。
+- **Git**：`.gitignore` 采用白名单模式（`*` + `!*/` + 扩展名放行），新增文件类型必须显式用 `!` 放行；提交遵循下方 Commit & Pull Request 约定。
 
 ## Commit & Pull Request Guidelines
 
@@ -44,3 +83,15 @@
 - `.gitignore` 采用白名单模式，新增文件类型需显式用 `!` 放行。
 - 修改 `hosts/default/disks.nix` 会影响分区/swapfile 布局；`resume_offset` 等休眠参数由脚本自动注入与还原。
 - 额外数据盘不写进 `disks.nix`（安装会把它一起格式化）：独立 btrfs 盘 `LABEL=data*` 由 `modules/nixos/data-disk.nix` 自动挂到 `/persist/extra/<LABEL>`，新盘 `mkfs.btrfs -L data2` 即可动态接入；要迁家目录用 `dataDisk.dirs`（该目录不再受 snapper 快照保护）。
+
+## Testing & QA
+
+- **无自动化测试套件**：项目没有自动化测试套件；无 `tests/`、`nixosTest`、`checks` output、CI、pre-commit 或 lint 配置。验证以构建为主：
+  1. 修改后跑 `nixos-rebuild build --flake .#nixos`（或 `./build.sh` 实机切换）；
+  2. 改动 `*.sh` 跑 `bash -n`；
+  3. 提交前跑 `git diff --check`；
+  4. 系统/服务行为改动用 `./build.sh` 切换后检查 `systemctl --user --failed` 与 `journalctl --user -u <unit>`（必要时看 `systemctl --failed`、`/run/secrets/`）。
+- **边界情况**：任何涉及硬件适配/swap/resume 的改动要验证 `build.sh` 退出后 `hosts/default/hardware-configuration.nix`、`disks.nix`、`boot.nix` 已还原（输出「硬件适配文件已还原」）。
+- **快照/回滚**：Snapper 只保护 `/persist`；系统回滚用 NixOS generations（`sudo nixos-rebuild switch --rollback` 或 GRUB）；`dataDisk.dirs` 迁移的目录不受 snapper 保护。
+- **实测优先**：没有确定性测试覆盖的 UI/服务改动，应在真实系统验证并记录证据（journal 日志、命令输出）；不要只靠静态推断。
+- **禁手改**：不要手工修改 `hosts/default/hardware-configuration.nix`（由 `scripts/adapt-hardware.sh` 自动生成与还原）。
