@@ -46,6 +46,18 @@ in {
       fish_add_path ~/.local/bin
       # rustup 的 cargo/rustc 经 rustup toolchain 装到 ~/.cargo/bin
       fish_add_path ~/.cargo/bin
+
+      # WebKitGTK（magpie GUI 等）在 Wayland 默认启用 DMA-BUF 渲染器，会打开
+      # /dev/dri/renderD128；VMware 虚拟 GPU（vmwgfx）上该路径会卡死在
+      # cotable_resize 等待 unbind，导致 niri 阻塞在 vmw_fence_obj_wait_ioctl →
+      # 整机显示卡死。仅在实际检测到 vmwgfx 内核模块时禁用 DMA-BUF 渲染器与
+      # 加速合成（回退共享内存软件渲染）；真实 GPU 环境保持硬件加速。
+      # niri-session 以 login fish 启动，此无条件块设置的变量经
+      # import-environment 进入整个图形会话。
+      if test -e /sys/module/vmwgfx
+        set -gx WEBKIT_DISABLE_DMABUF_RENDERER 1
+        set -gx WEBKIT_DISABLE_COMPOSITING_MODE 1
+      end
     '';
 
     # 交互式才需要: prompt 初始化
