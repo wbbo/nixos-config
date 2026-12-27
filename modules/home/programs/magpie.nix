@@ -333,8 +333,36 @@ def normalize_codex_config() -> None:
     write_atomic(path, encoded)
 
 
+def ensure_pi_npm_command() -> None:
+    path = HOME / ".pi" / "agent" / "settings.json"
+    desired = ["npm", "--prefix", str(HOME / ".local" / "share" / "pi")]
+    bom = False
+    if path.exists():
+        raw = path.read_bytes()
+        bom = raw.startswith(b"\xef\xbb\xbf")
+        try:
+            doc = json.loads(raw.decode("utf-8-sig"))
+        except Exception as exc:
+            print(f"警告: 跳过 pi 设置投影({exc})", file=sys.stderr)
+            return
+        if not isinstance(doc, dict):
+            return
+        if doc.get("npmCommand") == desired:
+            return
+    else:
+        doc = {}
+    # NixOS 的 npm 全局 prefix 是只读 /nix/store，pi 的全局 npm 操作必须指向
+    # 可写 prefix（与 magpie-install-pi 的 PI_PREFIX 保持一致）；只管理该字段。
+    doc["npmCommand"] = desired
+    encoded = (b"\xef\xbb\xbf" if bom else b"") + (
+        json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    ).encode()
+    write_atomic(path, encoded)
+
+
 normalize_codex()
 normalize_codex_config()
+ensure_pi_npm_command()
 PY
   '';
 
