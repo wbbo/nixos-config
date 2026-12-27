@@ -31,10 +31,9 @@
       ".rustup"
       ".cargo"
       ".nvm"
-      ".local/state"           # 应用运行时状态 (niri 分辨率、noctalia settings 等)
-      ".local/share/nvm"
+      # 整目录 bind（替代逐子目录）：.config/.local 下全部配置、工具安装、运行时状态与数据
+      ".local"
       "go"
-      ".local/share/pnpm"
       ".npm"
       ".cache/uv"
       "code"                   # 源代码仓库 (含本配置, snapper 保护)
@@ -57,34 +56,17 @@
       # /persist/home/<user>/Documents 再 rebuild (挂载后 @root 侧副本被遮蔽)。
       "Documents"
       # 重装(@root 重建)后保留, 补装用户服务"缺失才下载"不再触发, 消除下载依赖;
-      ".local/bin"
       ".codex"
-      # pi（pi-coding-agent）npm 安装前缀（~/.local/bin/pi 软链指向其 dist/cli.js）
-      ".local/share/pi"
-      # magpie 配置、provider、用量、日志与库数据
-      ".config/magpie"
+      # pi 配置与 bili native plugin（packages: npm:billion-context）、模型 provider/登录态
+      ".pi"
+      # Magpie / Winc / billion-context / pigma / Firefox 等配置整目录持久化：
+      # 合并原逐子目录 bind 为一个 .config mount，减少 lsblk 挂载点数量。
+      ".config"
+      # 缓存只保留需要跨重装的 magpie/billion-context
       ".cache/magpie"
-      ".local/state/magpie"
-      ".local/share/magpie"
-      # Winc 编辑器配置与扩展/主题数据（配置为实体文件，运行时会被原子写回）
-      ".config/winc"
-      # billion-context：二进制安装 + hooks/MCP 状态与缓存（重装后不丢插件）
-      ".local/lib/node_modules/billion-context"
-      ".config/billion-context"
-      ".local/share/billion-context"
       ".cache/billion-context"
-      # context-mode（npm CLI + 插件运行时数据）：~/.local/node_modules 下的包
-      # 本体与 ~/.context-mode（索引/统计）；补装由 magpie-install 负责。
-      ".local/node_modules/context-mode"
+      # context-mode 索引/统计
       ".context-mode"
-      # fcitx5/rime 输入法数据整目录持久化: userdb=词频/自造词, sync=词库
-      # 快照, user.yaml/installation.yaml=方案选择与同步设备身份
-      # (installation_id 变了会被 sync 当新设备)。整目录 bind 取代原先
-      # 2 目录 + 2 文件共 4 条 bind, 消灭文件级 bind 竞态 (见文件头注释)。
-      # build/ 编译产物 (~73M) 一并持久: 可重建, 体量可接受, 换清单极简。
-      ".local/share/fcitx5/rime"
-      # pigma (TUI 网易云) 配置与登录态
-      ".config/pigma"
       # Thunderbird: 账户配置/服务器设置/地址簿/本地邮件都在 profile 内,
       # 不持久化则重装(@root 重建)后需重配全部邮箱账户。
       # 注意: IMAP 账户的离线邮件缓存也在其中, 会随使用增长。
@@ -102,7 +84,7 @@
       # 火狐运行时会把它改写成实体文件, HM 每次激活用 ln -Tsf 强制覆盖回软链。
       # 这是 force 管理路径的正常现象, build.sh 预检已按 HM 的 forcedPaths
       # 清单跳过, 不再告警 (2026-09-18)。
-      ".config/mozilla"
+      # (Firefox profile 由 .config 整目录持久化)
       # Flatpak 应用数据 (系统级装 /var/lib/flatpak 跨 rebuild 天然保留, 但
       # ~/.var/app/<app> 在 @root 属家目录需显式持久化):
       # 注: com.usebottles.bottles (7.1G) 不再走 impermanence —— 由
@@ -123,8 +105,7 @@
       # Lutris 游戏启动器: ~/.local/share/lutris 含自行下载的 wine runner /
       # DXVK 与每个游戏的配置 (重下费时), ~/.config/lutris 为启动器设置。
       # 注意: 游戏本体默认装在 ~/Games, 不在持久化范围 (体积大, 按需自定)。
-      ".local/share/lutris"
-      ".config/lutris"
+      # (lutris 配置与数据由 .config/.local 整目录持久化)
       # Steam 游戏平台: 整个 ~/.local/share/Steam 一个目录装齐了游戏本体
       # (steamapps/common)、Proton prefix (compatdata, Windows 存档在内)、
       # 云同步缓存与客户端设置。不持久化则每次重启全部丢失 —— 实测下载到
@@ -135,7 +116,7 @@
       # 迁移记录: 首次接管时 ~/.local/share/Steam 是临时根上的真实目录,
       # 需先 cp -a 到 /persist/home/wbb/.local/share/ 再清空原目录留作挂载点,
       # 否则 bind mount 会把已有数据整个遮住。
-      ".local/share/Steam"
+      # (Steam 数据由 .local 整目录持久化)
       # HMCL (Minecraft 启动器) —— 数据**分三处**, 缺一不可 (2026-09-16 实测):
       #   1. ~/.hmcl —— 工作目录相对路径 (nixpkgs wrapper 的 `cd $HOME` 把它定在
       #      家目录; 从别处启动就会跑到别处, 这是相对路径语义)。含 logs / config
@@ -150,7 +131,7 @@
       #      versions/<版本>/ 内), 重下代价高 (与 Steam/lutris 同理)。
       # 若在 HMCL 内把游戏目录改到别处, 那条路径需另行声明。
       ".hmcl"
-      ".local/share/hmcl"
+      # (.local/share/hmcl 由 .local 整目录持久化)
       ".minecraft"
     ];
   };
