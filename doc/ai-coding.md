@@ -74,8 +74,7 @@ bili-proxy-codex (8788) → billion-context 窗口对齐/压缩
 不再为档位建单模型专用组（`deepseek-flash-qoder/-official/-inone`、`glm-5.3-flash`、
 `glm-5.4`）；也不要把 Qoder 组写进 `modelPicker.options`（会重复行 + Custom model 追加行）。
 
-`model` 让 Default 生效；`ANTHROPIC_BASE_URL` 非空保留，为空才补本机网关；`hookProjector` 另把
-18787/18788 旧 lane 收敛回 8787）。它不再调用
+`model` 让 Default 生效；`ANTHROPIC_BASE_URL` 非空保留，为空才补本机网关）。它不再调用
 `providers.json` / `settings.json` / `library.json`；两分组与菜单为手动一次性收敛。
 时校正。
 （`group/deepseek-flash=effort,xhigh_effort,max_effort;group/z.ai=effort,xhigh_effort,max_effort`），
@@ -121,24 +120,24 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
 `hookSpecificOutput.sessionTitle` = 会话元数据里的 `name`（缺失回退 `cwd` 名），自动写入
 
 
-  `modules/home/programs/magpie.nix` 的 `biliDaemon <port> <lane>` 包装脚本分别常驻
+  在 lane 区 18787 起停，不再有常驻 8787；`bili-proxy.service` 已从 systemd 单元移除。
+  数据），不再写 `BILI_NATIVE_ATTACH_POLICY`；`magpie.service` 也注入同一
+  默认 sessions 目录。`hookProjector` 不再改写 `ANTHROPIC_BASE_URL`
+  （否则会把 hook 每次 re-pin 的 18787 地址改回旧的 8787）；managed block 由 bili 自身维护，
+  `biliDaemon` 本身不改随 S3 同步的 `~/.config/billion-context/billion-context.json`，
+  仅由 `bili-guards` 幂等收敛两个压缩守卫字段。
+- Codex 保留固定隔离代理：`systemd.user.services.bili-proxy-codex` 由
+  `modules/home/programs/magpie.nix` 的 `biliDaemon 8788 codex` 包装脚本常驻
   `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1
-  extension 与 launcher 会话代理。同时每个常驻服务通过 `BILI_SESSIONS_DIR` 隔离状态目录：
-  会话代理。bili 官方要求每个 `index.db` 只保留一个长期写入者；此前与 18787+/默认目录共写
-  时 8787 启动扫描 790 MiB 共享库会触发 split-brain/`verifyDrift`，实测常驻 RSS 约 2.4 GiB。
-  检查隔离后的会话需显式设置 `BILI_SESSIONS_DIR=...`。`ConditionPathExists` 等
+  --port 8788`（`Restart=always`），使用独立
+  `BILI_SESSIONS_DIR=~/.local/share/billion-context/sessions-codex`。bili 官方要求每个
+  `index.db` 只保留一个长期写入者；此前与默认目录共用时启动扫描大库会触发
+  split-brain/`verifyDrift`（实测 RSS 约 2.4 GiB）。`ConditionPathExists` 等
   `magpie-install` 装好 bili 后才启动，`magpie-install` 末尾与 HM 激活也会
-  `systemctl --user start bili-proxy.service bili-proxy-codex.service`；HM 激活末尾的
-  `cleanupLegacyBiliUnit` 会停止并删除旧版遗留的 `bili.service` 软链。启动前若目标端口被
+  `systemctl --user start bili-proxy-codex.service`；HM 激活末尾的
+  `bili-proxy.service` 软链。启动前若目标端口被会话级代理占用，包装脚本用 TCP 连接探测端口
   是否仍被监听，等待其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量；不用
   `/__bili/health` 是因为负载高时健康接口可能超过 1s 不响应，误判会触发 `EADDRINUSE` 重启循环。
-  `BILI_NATIVE_ATTACH_POLICY=global-fallback`，`ANTHROPIC_BASE_URL` 由 `hookProjector`
-  收敛为 `http://127.0.0.1:8787/bili/http://127.0.0.1:3425`（其他非空上游保留）：
-  让 SessionStart 的
-  own-lane 下不被 lane hook 搭车）；没有守护时仍回退自行派生。**不照抄**远端的
-  `native.attachExternal`（attach-only，守护缺失时固定 8787 的 `ANTHROPIC_BASE_URL`
-  会直接不可用）；`biliDaemon` 本身不改随 S3 同步的 `~/.config/billion-context/billion-context.json`，
-  仅由 `bili-guards` 幂等收敛两个压缩守卫字段。
 - Codex 也走独立 bili：`hookProjector` 的 `normalize_codex_config()` 在 bili 已安装时把
   `openai_base_url` 与 `[model_providers.magpie].base_url` 的 `http://127.0.0.1:3425/...`
   幂等改写为 `http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...`（`hookWatch` 监听

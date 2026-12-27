@@ -2,7 +2,7 @@
 #
 # 避免下载阻塞 Home Manager 激活。Magpie 自己管理模型、网关和 Library 动态
 # 字段；本模块只补它不负责的稳定字段与 Linux 本机投影。
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 let
   atlassianMcp = pkgs.writeShellScript "mcp-atlassian-local" ''
     unset PYTHONPATH
@@ -156,24 +156,6 @@ def resolve_statusline() -> Path | None:
     if doc.get("statusLine") == desired:
         return False
     doc["statusLine"] = desired
-    return True
-
-
-    env = doc.get("env")
-    if not isinstance(env, dict):
-        return False
-    url = env.get("ANTHROPIC_BASE_URL")
-    if not isinstance(url, str):
-        return False
-    # 不碰其他上游（直连/远端代理）。
-    if not re.fullmatch(
-        r"http://127\.0\.0\.1:(18787|18788)/bili/http://127\.0\.0\.1:3425/?", url
-    ):
-        return False
-    desired = "http://127.0.0.1:8787/bili/http://127.0.0.1:3425"
-    if url == desired:
-        return False
-    env["ANTHROPIC_BASE_URL"] = desired
     return True
 
 
@@ -451,11 +433,13 @@ PY
       done
   '';
 
-  # bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix store），
-  # 故由 ConditionPathExists 等安装后再启动。若目标端口正被会话级代理占用
-  # （本会话启动时 hook 派生的 armed 实例），先等它随会话退出再接管 ——
+  # billion-context 常驻代理：仅 Codex 保留固定 8788（systemd 常驻）；
+  # 会话代理。bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix
+  # store），故由 ConditionPathExists 等安装后再启动。若目标端口正被会话级代理
+  # 占用（本会话启动时 hook 派生的 armed 实例），先等它随会话退出再接管 ——
   # 不能杀它，否则会断掉活跃会话的模型流量；bili start 端口忙会直接失败。
   # 每个常驻服务使用独立 sessions 目录：bili 官方要求每个 index.db 只有一个
+  # 长期写入者；与默认目录共用时启动扫描大库会触发 split-brain/verifyDrift
   biliDaemon = port: lane:
     pkgs.writeShellScript "bili-daemon-${port}" ''
       set -o pipefail
@@ -687,6 +671,10 @@ PY
         ' >/dev/null 2>&1; then
         "$HOME/.local/bin/magpie" library mcp here bili "$BILI_NODE" "$BILI_ENTRY" >/dev/null 2>&1 || true
       fi
+      # MCP 面缺失时自动重跑官方安装器补齐。Codex 保持固定 8788 方案不变。
+        if ! "$HOME/.local/bin/bili" plugin list 2>/dev/null | grep -Fq 'installed (managed settings block + MCP)'; then
+        fi
+      fi
     fi
     ATL_LOCAL="$HOME/.local/bin/mcp-atlassian-local"
     [ -x "$ATL_LOCAL" ] || ATL_LOCAL="${atlassianMcp}"
@@ -822,7 +810,7 @@ PY
     set -o pipefail
     ${sdSystemctl}
     _sd start magpie.service --no-block || true
-    _sd start bili-proxy.service bili-proxy-codex.service --no-block || true
+    _sd start bili-proxy-codex.service --no-block || true
   '';
 
   configProjection = pkgs.writeShellScript "magpie-install-config" ''
@@ -911,10 +899,7 @@ in
       | if ((.permissions // {}) | length) == 0 then del(.permissions) else . end
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
-          # 守护（unarmed）默认 own-lane 不给 lane hook 搭车，global-fallback 允许
-          # 全局附着；没有守护时仍回退自行派生（远端 attachExternal 是 attach-only，
-          # 服务缺失时 ANTHROPIC_BASE_URL 指着的 8787 会直接不可用）。
-          BILI_NATIVE_ATTACH_POLICY: "global-fallback",
+          # 自管代理并按需拉起，不再依赖已移除的常驻 8787；上游仍由
           # settings.json 的 agentCompactPcts，本机显式固定避免被同步覆盖。
           # billion-context 受管块只在字段缺失时写入 DISABLE_AUTO_COMPACT=1；
           DISABLE_AUTO_COMPACT: "0"
@@ -936,7 +921,7 @@ in
     fi
   '';
 
-  # 统一本机投影：标题兜底 hook、statusLine、旧 bili lane base URL、Codex 配置与
+  # 统一本机投影：标题兜底 hook、statusLine、Codex 配置与
   # bili MCP env。S3 同步或另一台设备回写后由 magpie-hooks-watch / magpie-install 再次收敛。
     ${hookProjector} || true
   '';
@@ -1098,24 +1083,25 @@ PY
     Install.WantedBy = [ "default.target" ];
   };
 
-  # 旧版本曾把 bili 共享守护声明为 bili.service；拆分为 8787/8788 后
-  # Home Manager 只切换新代际软链，不会删除旧代际遗留的 user unit，导致旧的
-  # 18787 共享守护继续启用/等待。这里在激活末尾幂等清理遗留单元。
+  # Home Manager 只切换新代际软链，不会删除旧代际遗留的 user unit。这里在激活
+  # 末尾幂等清理这两个遗留单元，只保留 Codex 的 bili-proxy-codex.service（8788）。
   home.activation.cleanupLegacyBiliUnit = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
     ${sdSystemctl}
-    _legacy_bili="$HOME/.config/systemd/user/bili.service"
-    _legacy_bili_wants="$HOME/.config/systemd/user/default.target.wants/bili.service"
-    if [ -L "$_legacy_bili" ] || [ -e "$_legacy_bili" ]; then
-      _legacy_target="$(readlink "$_legacy_bili" 2>/dev/null || true)"
-      case "$_legacy_target" in
-        /nix/store/*-home-manager-files/.config/systemd/user/bili.service|/nix/store/*-bili.service/bili.service)
-          _sd stop bili.service 2>/dev/null || true
-          _sd disable bili.service 2>/dev/null || true
-          rm -f "$_legacy_bili" "$_legacy_bili_wants"
-          _sd daemon-reload 2>/dev/null || true
-          ;;
-      esac
-    fi
+    for _legacy_unit in bili.service bili-proxy.service; do
+      _legacy_file="$HOME/.config/systemd/user/$_legacy_unit"
+      _legacy_wants="$HOME/.config/systemd/user/default.target.wants/$_legacy_unit"
+      if [ -L "$_legacy_file" ] || [ -e "$_legacy_file" ]; then
+        _legacy_target="$(readlink "$_legacy_file" 2>/dev/null || true)"
+        case "$_legacy_target" in
+          /nix/store/*-home-manager-files/.config/systemd/user/$_legacy_unit|/nix/store/*-$_legacy_unit/$_legacy_unit)
+            _sd stop "$_legacy_unit" 2>/dev/null || true
+            _sd disable "$_legacy_unit" 2>/dev/null || true
+            rm -f "$_legacy_file" "$_legacy_wants"
+            _sd daemon-reload 2>/dev/null || true
+            ;;
+        esac
+      fi
+    done
   '';
 
   # 每次 HM 激活（新代际）末尾重跑工具补装/自检服务。
@@ -1274,6 +1260,8 @@ PY
       # activation 生成到 ~/.config/magpie/web.env，重启/重建后保持不变。
       ExecStart = "%h/.local/bin/magpie serve --web=127.0.0.1:3430";
       EnvironmentFile = "%h/.config/magpie/web.env";
+      Environment = [
+      ];
       # 不设 DISABLE_AUTOUPDATER: 该变量会把 magpie 钉在安装时的版本（"magpie keeps
       # it at the newest release while it runs (DISABLE_AUTOUPDATER=1 holds it)"）。
       # 现在允许自更新: settings.json 的 updateEvery=360（6h）决定检查频率，
