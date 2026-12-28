@@ -759,17 +759,8 @@ PY
       fi
       ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili"
       ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili-proxy"
-      BILI_NODE="${pkgs.nodejs}/bin/node"
-      if ! "$HOME/.local/bin/magpie" library mcp show bili 2>/dev/null | ${pkgs.jq}/bin/jq -e \
-        --arg cmd "$BILI_NODE" --arg entry "$BILI_ENTRY" '
-          .command == $cmd and ((.args // []) == [$entry])
-        ' >/dev/null 2>&1; then
-        "$HOME/.local/bin/magpie" library mcp here bili "$BILI_NODE" "$BILI_ENTRY" >/dev/null 2>&1 || true
-      fi
-      # MCP 面缺失时自动重跑官方安装器补齐。Codex 保持固定 8788 方案不变。
-        if ! "$HOME/.local/bin/bili" plugin list 2>/dev/null | grep -Fq 'installed (managed settings block + MCP)'; then
-        fi
-      fi
+      # Agent 侧 bili 插件/MCP 是否启用由 Magpie 资源库（billion-context）与 bili 自身管理；
+      # 避免把用户在 Magpie 里关掉的开关在下次 timer/rebuild 时重新打开。
     fi
     ATL_LOCAL="$HOME/.local/bin/mcp-atlassian-local"
     [ -x "$ATL_LOCAL" ] || ATL_LOCAL="${atlassianMcp}"
@@ -816,20 +807,8 @@ PY
     if [ -f "$CTX_CLI" ]; then
       chmod +x "$CTX_CLI"
       ln -sfn "$CTX_CLI" "$HOME/.local/bin/context-mode"
-        elif [ "$CTX_UPDATE_DUE" = 1 ]; then
-        fi
-      fi
-      if [ -x "$HOME/.local/bin/codex" ]; then
-        if ! "$HOME/.local/bin/codex" plugin list 2>/dev/null | grep -q 'context-mode@context-mode.*installed'; then
-          ${pkgs.coreutils}/bin/timeout 90 "$HOME/.local/bin/codex" plugin marketplace add mksglu/context-mode >/dev/null 2>&1 || true
-          ${pkgs.coreutils}/bin/timeout 90 "$HOME/.local/bin/codex" plugin add context-mode@context-mode >/dev/null 2>&1 || true
-        elif [ "$CTX_UPDATE_DUE" = 1 ]; then
-          ${pkgs.coreutils}/bin/timeout 60 "$HOME/.local/bin/codex" plugin marketplace upgrade context-mode >/dev/null 2>&1 || true
-        fi
-        if ! "$HOME/.local/bin/context-mode" doctor --agents codex >/dev/null 2>&1; then
-          ${pkgs.coreutils}/bin/timeout 90 "$HOME/.local/bin/context-mode" setup --yes --agents codex >/dev/null 2>&1 || true
-        fi
-      fi
+      # 这里只保证 CLI 包，不再自动 marketplace add/install/update 或 setup，
+      # 避免把用户在 Magpie 里关掉的开关重新打开。
       if [ "$CTX_UPDATE_DUE" = 1 ]; then
         touch "$CTX_UPDATE_STAMP"
       fi
@@ -1225,11 +1204,12 @@ PY
     script = rtkInstall;
   };
   systemd.user.services.magpie-install-bili = mkTaskUnit {
-    description = "准备 pi 的 billion-context 副本并维护全局链接与本机 MCP here 覆盖";
+    description = "准备 pi 的 billion-context 副本并维护全局 CLI 链接";
     timeout = "30min";
     script = biliInstall;
   };
   systemd.user.services.magpie-install-context-mode = mkTaskUnit {
+    description = "异步安装/更新 context-mode CLI";
     timeout = "30min";
     script = contextModeInstall;
   };

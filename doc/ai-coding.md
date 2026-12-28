@@ -128,6 +128,8 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   数据），不再写 `BILI_NATIVE_ATTACH_POLICY`；`magpie.service` 也注入同一
   默认 sessions 目录。`hookProjector` 不再改写 `ANTHROPIC_BASE_URL`
   （否则会把 hook 每次 re-pin 的 18787 地址改回旧的 8787）；managed block 由 bili 自身维护，
+  `magpie-install-bili` 只提供代码包与 CLI 软链，不再自动安装/修复插件或写 library MCP，
+  避免把用户在 Magpie 里关掉的开关重新打开。
   bili 代码包唯一来源是 pi 的 `npm:billion-context` 副本（`~/.local/share/pi/lib/node_modules/billion-context`）：
   `magpie-install-bili` 在副本缺失时用 `pi install npm:billion-context` 修复，并把全局路径
   更新由 pi 的包更新能力负责。`bili-guards` 同时幂等写入 `autoUpdate=false`，禁止 bili 自身后台
