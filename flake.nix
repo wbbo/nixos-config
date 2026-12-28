@@ -16,11 +16,17 @@
     # 跟踪 main 分支, 升级: nix flake update noctalia
     # (分支解析走 api.github.com, 凭据由 github-netrc 的 api.github.com 条目提供,
     #  见 secrets.template.yaml; 安装期用 GITHUB_TOKEN 环境变量, 见 install.sh)
-    # 注意: 不 follow 我们的 nixpkgs —— Noctalia 官方用 nixos-unstable 构建,
-    # follows 到 26.11 会导致旧 quickshell/luau 编译出插件 API 只支持 3-4
-    # (mpvpaper 插件需 API 9)。保持官方 unstable 才能完整支持插件系统。
+    # 注意: 不 follow 我们的 26.11 nixpkgs —— Noctalia 官方用 nixos-unstable
+    # 构建, follows 到 26.11 会导致旧 quickshell/luau 编译出插件 API 只支持 3-4
+    # (mpvpaper 插件需 API 9)。上游默认用 tarball 输入, 每次 rebuild 都会重新
+    # 下载/解包 nixexprs.tar.zst; 这里改成同一 rev 的 github 输入并让 noctalia
+    # follows 它: 版本与 noctalia 当前锁定完全一致, 但可走 Git 缓存与增量求值。
+    nixpkgs-unstable = {
+      url = "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
+    };
     noctalia = {
       url = "github:noctalia-dev/noctalia-shell";
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
 
     # disko —— 声明式分区 & 格式化 (替代 install.sh 的手工分区逻辑)

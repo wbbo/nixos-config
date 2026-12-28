@@ -23,5 +23,13 @@
 # modules/home/persist.nix 声明; 若在 HMCL 里改用别的游戏目录, 记得同步那条。
 { pkgs, ... }:
 {
-  home.packages = [ pkgs.hmcl ];
+  # nixpkgs 的 hmcl 默认把 jdk25 放进 minecraftJdks（仅供游戏选 JDK 的 PATH），
+  # 会额外拉一套 OpenJDK 25 闭包；这里改为复用系统 JDK 21，HMCL 自身仍用
+  # 带 JavaFX 的 jdk21 变体启动（jar 需要 JavaFX）。需要更新的 Minecraft 版本
+  # 时，可在 HMCL 内切换/下载对应 JDK。
+  home.packages = [
+    (pkgs.hmcl.override {
+      minecraftJdks = [ pkgs.jdk21 ];
+    })
+  ];
 }

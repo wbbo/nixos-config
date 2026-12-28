@@ -29,6 +29,6 @@
       screen = "4k";             # 当前显示器 3840x2160
     };
     efi.canTouchEfiVariables = true;
-    timeout = 5;
+    timeout = 3;
   };
 }
