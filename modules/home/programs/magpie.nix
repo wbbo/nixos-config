@@ -333,7 +333,7 @@ def normalize_codex_config() -> None:
     write_atomic(path, encoded)
 
 
-def ensure_pi_npm_command() -> None:
+def ensure_pi_settings() -> None:
     path = HOME / ".pi" / "agent" / "settings.json"
     pi_prefix = str(HOME / ".local" / "share" / "pi")
     desired = {
@@ -342,6 +342,25 @@ def ensure_pi_npm_command() -> None:
         # 必须改用同一 prefix 的非 -g 安装，避免更新到 lib/node_modules 后 CLI 仍指向旧目录。
         "selfUpdateCommand": ["npm", "--prefix", pi_prefix, "install", "{installSpec}"],
     }
+    # Magpie 开启 agents' settings 同步（sync.json 的 agentFiles）时，pi 的
+    # compaction 由 Magpie 同步值决定，nix 投影不再覆盖。
+    sync_path = HOME / ".config" / "magpie" / "sync.json"
+    agent_sync = False
+    if sync_path.exists():
+        try:
+            agent_sync = json.loads(sync_path.read_text(encoding="utf-8")).get("agentFiles") is True
+        except Exception:
+            agent_sync = False
+    if not agent_sync:
+        # pi 默认要到窗口减 reserveTokens（1000000-16384≈983616，98%）才自动压缩；
+        # 网关给 group/deepseek-flash 的窗口是 1000000，reserve 200000 使其在
+        desired["compaction"] = {
+            "enabled": True,
+            "keepRecentTokens": 20000,
+            "modelOverrides": {
+                "magpie/group/deepseek-flash": {"reserveTokens": 200000},
+            },
+        }
     bom = False
     if path.exists():
         raw = path.read_bytes()
@@ -358,7 +377,8 @@ def ensure_pi_npm_command() -> None:
     else:
         doc = {}
     # NixOS 的 npm 全局 prefix 是只读 /nix/store，pi 的 npm 操作必须指向
-    # 可写 prefix（与 magpie-install-pi 的 PI_PREFIX 保持一致）；只管理这两个字段。
+    # 可写 prefix（与 magpie-install-pi 的 PI_PREFIX 保持一致）；未开启 agent 同步时
+    # 同时固定自动压缩阈值（80%）。只管理这些字段。
     doc.update(desired)
     encoded = (b"\xef\xbb\xbf" if bom else b"") + (
         json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
@@ -368,7 +388,7 @@ def ensure_pi_npm_command() -> None:
 
 normalize_codex()
 normalize_codex_config()
-ensure_pi_npm_command()
+ensure_pi_settings()
 PY
   '';
 
@@ -382,6 +402,13 @@ PY
     mkdir -p "$HOME/.cache/magpie"
     ${pkgs.util-linux}/bin/flock 9
 
+    # Magpie 开启 agents' settings 同步（sync.json 的 agentFiles）时，Agent 自身
+    # 的配置（压缩阈值等）以 Magpie 同步值为准，nix 投影不覆盖这些字段。
+    AGENT_SYNC=0
+    if [ -r "$HOME/.config/magpie/sync.json" ] && \
+      "$JQ" -e '.agentFiles == true' "$HOME/.config/magpie/sync.json" >/dev/null 2>&1; then
+      AGENT_SYNC=1
+    fi
     desired_ok() {
       [ -r "$CFG" ] || return 1
       "$JQ" -e '
@@ -394,6 +421,7 @@ PY
         .env.ANTHROPIC_DEFAULT_HAIKU_MODEL == "group/deepseek-flash[1m]" and
         .env.ANTHROPIC_SMALL_FAST_MODEL == "group/deepseek-flash[1m]" and
         .env.ANTHROPIC_DEFAULT_FABLE_MODEL == null and
+        (($agent_sync == "1") or .autoCompactWindow == 1000000) and
         .env.ANTHROPIC_AUTH_TOKEN == "magpie" and
         (.env.ANTHROPIC_BASE_URL // "") != "" and
         .modelPicker.replaceBuiltInOptions == true and
@@ -401,7 +429,7 @@ PY
           {model:"group/deepseek-flash[1m]",label:"DeepSeek-Flash",description:"routing group · via magpie"},
           {model:"group/z.ai[1m]",label:"z.ai",description:"routing group · via magpie"}
         ])
-      ' "$CFG" >/dev/null 2>&1
+      ' --arg agent_sync "$AGENT_SYNC" "$CFG" >/dev/null 2>&1
     }
 
     desired_ok && exit 0
@@ -417,6 +445,9 @@ PY
       | .env.ANTHROPIC_DEFAULT_HAIKU_MODEL = "group/deepseek-flash[1m]"
       | .env.ANTHROPIC_SMALL_FAST_MODEL = "group/deepseek-flash[1m]"
       | del(.env.ANTHROPIC_DEFAULT_FABLE_MODEL)
+      | (if $agent_sync == "1" then . else
+          | .autoCompactWindow = 1000000
+        end)
       | .env.ANTHROPIC_AUTH_TOKEN = "magpie"
       | if ((.env.ANTHROPIC_BASE_URL // "") == "") then
           .env.ANTHROPIC_BASE_URL = "http://127.0.0.1:3425"
@@ -428,7 +459,7 @@ PY
             {model:"group/z.ai[1m]",label:"z.ai",description:"routing group · via magpie"}
           ]
         }
-    ' "$CFG" > "$CFG.tmp.$$"
+    ' --arg agent_sync "$AGENT_SYNC" "$CFG" > "$CFG.tmp.$$"
     "$JQ" -e . "$CFG.tmp.$$" >/dev/null 2>&1
     chmod --reference="$CFG" "$CFG.tmp.$$" 2>/dev/null || chmod 600 "$CFG.tmp.$$"
     mv "$CFG.tmp.$$" "$CFG"
@@ -450,6 +481,14 @@ PY
       ${pkgs.coreutils}/bin/mv "$TMP" "$CFG"
     fi
     ${pkgs.coreutils}/bin/chmod 600 "$CFG"
+  '';
+  # 要到窗口减 16384（约 98%）才压缩，显式 80% 后按窗口比例动态计算（1M 时约 800000）。
+    set -o pipefail
+    # nix 投影不覆盖。未开启或缺少 sync.json 时继续写本机 80% 阈值。
+    if [ -r "$HOME/.config/magpie/sync.json" ] && \
+      ${pkgs.jq}/bin/jq -e '.agentFiles == true' "$HOME/.config/magpie/sync.json" >/dev/null 2>&1; then
+      exit 0
+    fi
   '';
   hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
     set -o pipefail
@@ -895,6 +934,13 @@ in
     (
     set -e
     mkdir -p "$(dirname "$CFG")"
+    # Magpie 开启 agents' settings 同步（sync.json 的 agentFiles）时，Agent 自身的
+    # 压缩配置（PCT / DISABLE_AUTO_COMPACT）以同步值为准，nix 投影不覆盖。
+    AGENT_SYNC=0
+    if [ -r "$HOME/.config/magpie/sync.json" ] && \
+      ${pkgs.jq}/bin/jq -e '.agentFiles == true' "$HOME/.config/magpie/sync.json" >/dev/null 2>&1; then
+      AGENT_SYNC=1
+    fi
     if [ -f "$CFG" ]; then
       ${pkgs.jq}/bin/jq -e . "$CFG" >/dev/null 2>&1 || exit 0
     else
@@ -932,11 +978,13 @@ in
       | .env = ((if (.env | type) == "object" then .env else {} end) + {
           MCP_TIMEOUT: "60000",
           # 自管代理并按需拉起，不再依赖已移除的常驻 8787；上游仍由
-          # settings.json 的 agentCompactPcts，本机显式固定避免被同步覆盖。
+        } + (if $agent_sync == "1" then {} else {
+          # settings.json 的 agentCompactPcts。开启 agents 配置同步时跳过，
+          # 由 Magpie 同步值接管。
           # billion-context 受管块只在字段缺失时写入 DISABLE_AUTO_COMPACT=1；
           DISABLE_AUTO_COMPACT: "0"
-        })
-    ' "$CFG" > "$CFG.tmp.$$"; then
+        } end))
+    ' --arg agent_sync "$AGENT_SYNC" "$CFG" > "$CFG.tmp.$$"; then
       rm -f "$CFG.tmp.$$"
       exit 1
     fi
@@ -951,6 +999,9 @@ in
   # 首次安装由 magpie-install 尾部补写。
     if [ -x "$HOME/.local/bin/magpie" ]; then
     fi
+  '';
+
+    ${ompCompaction} || true
   '';
 
   # 统一本机投影：标题兜底 hook、statusLine、Codex 配置与
@@ -987,12 +1038,22 @@ in
     mkdir -p "$(dirname "$CFG")"
     ${(pkgs.python3.withPackages (ps: [ ps.tomlkit ])).interpreter} - "$CFG" <<'PY'
 import os
+import json
 import sys
 from pathlib import Path
 import tempfile
 import tomlkit
 
 HOME = Path.home()
+# Magpie 开启 agents' settings 同步（sync.json 的 agentFiles）时，Codex 的
+# async_compaction 等 Agent 自身配置以 Magpie 同步值为准，不在这里覆盖。
+sync_path = HOME / ".config" / "magpie" / "sync.json"
+agent_sync = False
+if sync_path.exists():
+    try:
+        agent_sync = json.loads(sync_path.read_text(encoding="utf-8")).get("agentFiles") is True
+    except Exception:
+        agent_sync = False
 path = Path(sys.argv[1])
 if path.exists():
     raw = path.read_bytes()
@@ -1026,11 +1087,13 @@ try:
     # 上下文自动压缩统一 80%：Codex 前台阈值由 Magpie 写入
     # ~/.codex/magpie-models.json（agentCompactPcts.codex=80），后台异步压缩
     # 阈值写在 features.async_compaction 表里。
-    if not isinstance(features.get("async_compaction"), dict):
-        features["async_compaction"] = tomlkit.table()
-    async_compaction = features["async_compaction"]
-    async_compaction["enabled"] = True
-    async_compaction["model_async_compact_threshold_percent"] = 80
+    # Magpie 开启 agents' settings 同步时，async_compaction 由 Magpie 管理，不再覆盖。
+    if not agent_sync:
+        if not isinstance(features.get("async_compaction"), dict):
+            features["async_compaction"] = tomlkit.table()
+        async_compaction = features["async_compaction"]
+        async_compaction["enabled"] = True
+        async_compaction["model_async_compact_threshold_percent"] = 80
     # Codex 0.178/0.179 中自定义 status line provider 与内置 [tui].status_line
     # 互斥（选中 provider 后 refresh_provider_footer 直接 return，内置字段整段不渲染），
     # 因此优先显示内置 status_line，不启用 Magpie 的 Codex provider。
