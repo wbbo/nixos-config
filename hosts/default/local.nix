@@ -33,6 +33,13 @@
   # 必须先挂好 NVMe 子卷，extra-disks 才不会把 sda 的 label=data 挂到同一路径。
   systemd.services.extra-disks.after = [ "persist-hot-data.mount" ];
 
+  # 媒体/文档数据盘：Videos/Pictures/Downloads/Documents 落到 sda(label=data)；
+  # 无 sda 时服务自动跳过，impermanence 回退 NVMe 的 /persist，单硬盘可用。
+  mediaDisk = {
+    enable = true;
+    dirs = [ "Videos" "Pictures" "Downloads" "Documents" ];
+  };
+
   # GTX 960M (Maxwell) 启用专有驱动: 下面两行必须**成对**取消注释 (漏掉 open
   # 那行不会被 eval 断言拦截 —— legacy_580 也带 open 模块变体, 会静默加载失败)。
   # 背景: stable(595)分支与 open 内核模块均不支持 Maxwell, 当前方案下 960M
