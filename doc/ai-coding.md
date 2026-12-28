@@ -11,7 +11,7 @@ context-mode 代理与工具链。
 | 组件 | 角色 | 位置 / 安装方式 |
 |---|---|---|
 | Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、GUI 窗口、分组模型、额度、Library（skills/MCP/instructions）、状态行 | 官方 install.sh 无参数安装，默认桌面版（GUI 窗口 + CLI/TUI/Web UI）→ `~/.local/bin/magpie`，并生成菜单项 `~/.local/share/applications/magpie.desktop`；GTK3/WebKitGTK 4.1 运行库闭包经 nix-ld 提供，`/usr/lib` 探测点使安装器在 NixOS 上默认选带 GUI 版本（`modules/nixos/services.nix`）；`magpie.service` 用户单元 = `magpie serve --web=127.0.0.1:3430`（key 在 `~/.config/magpie/web.env`） |
-| Codex CLI 0.180.0 | 独立终端 Coding Agent：走 Magpie 网关 + bili 8788 代理 + context-mode 工具链 | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`） |
+| Codex CLI 0.180.0 | 独立终端 Coding Agent：走 Magpie 网关 + bili 8788 代理 + context-mode 工具链 | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`）；日常更新由 Codex CLI 自身 `codex update` 负责 |
 | tmux | `teammateMode="tmux"` 给原生 teammate 开独立 pane | `home.packages`（需 `./build.sh` 后才进 PATH） |
 
 安装/补装链：`magpie-install.service` 是**纯异步调度服务**（缺失检查 + `--no-block` 触发、秒级返回，5min 超时），本身不做下载和配置：
@@ -124,8 +124,11 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   数据），不再写 `BILI_NATIVE_ATTACH_POLICY`；`magpie.service` 也注入同一
   默认 sessions 目录。`hookProjector` 不再改写 `ANTHROPIC_BASE_URL`
   （否则会把 hook 每次 re-pin 的 18787 地址改回旧的 8787）；managed block 由 bili 自身维护，
-  `biliDaemon` 本身不改随 S3 同步的 `~/.config/billion-context/billion-context.json`，
-  仅由 `bili-guards` 幂等收敛两个压缩守卫字段。
+  bili 代码包唯一来源是 pi 的 `npm:billion-context` 副本（`~/.local/share/pi/lib/node_modules/billion-context`）：
+  `magpie-install-bili` 在副本缺失时用 `pi install npm:billion-context` 修复，并把全局路径
+  更新由 pi 的包更新能力负责。`bili-guards` 同时幂等写入 `autoUpdate=false`，禁止 bili 自身后台
+  更新与 pi 的包管理冲突。`biliDaemon` 本身不改随 S3 同步的
+  `~/.config/billion-context/billion-context.json`，仅由 `bili-guards` 收敛压缩守卫字段与 `autoUpdate`。
 - Codex 保留固定隔离代理：`systemd.user.services.bili-proxy-codex` 由
   `modules/home/programs/magpie.nix` 的 `biliDaemon 8788 codex` 包装脚本常驻
   `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1

@@ -335,7 +335,13 @@ def normalize_codex_config() -> None:
 
 def ensure_pi_npm_command() -> None:
     path = HOME / ".pi" / "agent" / "settings.json"
-    desired = ["npm", "--prefix", str(HOME / ".local" / "share" / "pi")]
+    pi_prefix = str(HOME / ".local" / "share" / "pi")
+    desired = {
+        "npmCommand": ["npm", "--prefix", pi_prefix],
+        # pi 默认的自更新会执行 `npm ... install -g`；本机 pi 是 prefix 内非全局安装，
+        # 必须改用同一 prefix 的非 -g 安装，避免更新到 lib/node_modules 后 CLI 仍指向旧目录。
+        "selfUpdateCommand": ["npm", "--prefix", pi_prefix, "install", "{installSpec}"],
+    }
     bom = False
     if path.exists():
         raw = path.read_bytes()
@@ -347,13 +353,13 @@ def ensure_pi_npm_command() -> None:
             return
         if not isinstance(doc, dict):
             return
-        if doc.get("npmCommand") == desired:
+        if all(doc.get(key) == value for key, value in desired.items()):
             return
     else:
         doc = {}
-    # NixOS 的 npm 全局 prefix 是只读 /nix/store，pi 的全局 npm 操作必须指向
-    # 可写 prefix（与 magpie-install-pi 的 PI_PREFIX 保持一致）；只管理该字段。
-    doc["npmCommand"] = desired
+    # NixOS 的 npm 全局 prefix 是只读 /nix/store，pi 的 npm 操作必须指向
+    # 可写 prefix（与 magpie-install-pi 的 PI_PREFIX 保持一致）；只管理这两个字段。
+    doc.update(desired)
     encoded = (b"\xef\xbb\xbf" if bom else b"") + (
         json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
     ).encode()
@@ -436,7 +442,7 @@ PY
       printf '{"providers":{}}\n' > "$CFG"
     fi
     TMP="$CFG.tmp.$$"
-    ${pkgs.jq}/bin/jq '.compress.requireNudge = true | .compress.requireRecommendation = true' "$CFG" > "$TMP"
+    ${pkgs.jq}/bin/jq '.compress.requireNudge = true | .compress.requireRecommendation = true | .autoUpdate = false' "$CFG" > "$TMP"
     if ${pkgs.diffutils}/bin/cmp -s "$TMP" "$CFG"; then
       ${pkgs.coreutils}/bin/rm -f "$TMP"
     else
@@ -640,6 +646,13 @@ PY
     ${proxyProbe}
     [ -x "$HOME/.local/bin/magpie" ] || exit 0
     RTK_BIN="$HOME/.local/bin/rtk"
+    RTK_UPDATE_STAMP="$HOME/.local/state/magpie/rtk-update.stamp"
+    mkdir -p "$(dirname "$RTK_UPDATE_STAMP")"
+    RTK_UPDATE_DUE=1
+    if [ -f "$RTK_UPDATE_STAMP" ] \
+      && [ -n "$(find "$RTK_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
+      RTK_UPDATE_DUE=0
+    fi
     RTK_NEED=1
     if [ -x "$RTK_BIN" ]; then
       RTK_VERSION="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
@@ -648,12 +661,12 @@ PY
         END { if (NR == 0) print 1 }
       ')
     fi
-    if [ "$RTK_NEED" = 1 ]; then
-      echo "==> 安装支持 Codex hook 的 RTK（≥0.50）"
+    if [ "$RTK_NEED" = 1 ] || [ "$RTK_UPDATE_DUE" = 1 ]; then
+      echo "==> 安装/更新支持 Codex hook 的 RTK（≥0.50）"
       if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
         https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh \
         | ${pkgs.coreutils}/bin/timeout 900 ${pkgs.bash}/bin/bash; then
-        :
+        printf '%s\n' "$(${pkgs.coreutils}/bin/date +%s)" > "$RTK_UPDATE_STAMP"
       else
         echo "警告: RTK 安装失败，稍后自动重试（journalctl --user -u magpie-install-rtk）"
         exit 1
@@ -680,16 +693,31 @@ PY
     set -o pipefail
     ${toolPath}
     ${proxyProbe}
+    ${sdSystemctl}
     [ -x "$HOME/.local/bin/magpie" ] || exit 0
     BILI_ROOT="$HOME/.local/lib/node_modules/billion-context"
+    PI_BILI_ROOT="$HOME/.local/share/pi/lib/node_modules/billion-context"
     rc=0
-    if [ ! -f "$BILI_ROOT/dist/index.js" ]; then
-      mkdir -p "$HOME/.local/lib/node_modules"
-      echo "==> 安装 billion-context（供 bili hooks/MCP 使用）"
-      (cd /tmp && ${pkgs.nodejs}/bin/npm install --prefix "$HOME/.local" billion-context) || rc=1
+    if [ ! -f "$PI_BILI_ROOT/dist/index.js" ]; then
+      if [ -x "$HOME/.local/bin/pi" ]; then
+        echo "==> 安装 pi 的 billion-context（npm:billion-context）"
+        (cd /tmp && ${pkgs.coreutils}/bin/timeout 900 "$HOME/.local/bin/pi" install npm:billion-context) || rc=1
+      else
+        echo "pi 尚未就绪，稍后重试"
+        rc=1
+      fi
     fi
-    if [ -f "$BILI_ROOT/dist/index.js" ]; then
-      chmod +x "$BILI_ROOT/dist/index.js"
+    if [ -f "$PI_BILI_ROOT/dist/index.js" ] && [ "$rc" = 0 ]; then
+      chmod +x "$PI_BILI_ROOT/dist/index.js"
+      if [ -L "$BILI_ROOT" ]; then
+        ln -sfn "$PI_BILI_ROOT" "$BILI_ROOT"
+      elif [ -d "$BILI_ROOT" ]; then
+        rm -rf "$BILI_ROOT"
+        ln -sfn "$PI_BILI_ROOT" "$BILI_ROOT"
+      else
+        mkdir -p "$(dirname "$BILI_ROOT")"
+        ln -sfn "$PI_BILI_ROOT" "$BILI_ROOT"
+      fi
       ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili"
       ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili-proxy"
       BILI_NODE="${pkgs.nodejs}/bin/node"
@@ -715,7 +743,7 @@ PY
       fi
     fi
     if [ "$rc" != 0 ]; then
-      echo "警告: billion-context 安装失败，稍后自动重试（journalctl --user -u magpie-install-bili）"
+      echo "警告: pi 的 billion-context 安装失败，稍后自动重试（journalctl --user -u magpie-install-bili）"
       exit 1
     fi
   '';
@@ -807,30 +835,6 @@ PY
           exit 1
         fi
       fi
-    fi
-  '';
-
-  selfUpdateCheck = pkgs.writeShellScript "magpie-install-update" ''
-    set -o pipefail
-    ${toolPath}
-    ${proxyProbe}
-    UPD_STAMP="$HOME/.local/state/magpie/self-update.stamp"
-    mkdir -p "$(dirname "$UPD_STAMP")"
-    UPD_LAST="$(${pkgs.coreutils}/bin/cat "$UPD_STAMP" 2>/dev/null || true)"
-    case "$UPD_LAST" in "" | *[!0-9]*) UPD_LAST=0 ;; esac
-    UPD_NOW="$(${pkgs.coreutils}/bin/date +%s)"
-    if [ -x "$HOME/.local/bin/magpie" ] && [ "$((UPD_NOW - UPD_LAST))" -gt 86400 ]; then
-      echo "==> 检查 magpie 自更新"
-      UPD_OUT="$("$HOME/.local/bin/magpie" update check 2>&1 || true)"
-      case "$UPD_OUT" in
-        *" is out"*)
-          echo "==> $UPD_OUT"
-          "$HOME/.local/bin/magpie" update \
-            || echo "警告: magpie 自更新失败（下次重试）" ;;
-        *)
-          echo "==> magpie 已是最新" ;;
-      esac
-      printf '%s\n' "$UPD_NOW" > "$UPD_STAMP"
     fi
   '';
 
@@ -1158,7 +1162,7 @@ PY
     script = rtkInstall;
   };
   systemd.user.services.magpie-install-bili = mkTaskUnit {
-    description = "异步安装 billion-context 并维护本机 MCP here 覆盖";
+    description = "准备 pi 的 billion-context 副本并维护全局链接与本机 MCP here 覆盖";
     timeout = "30min";
     script = biliInstall;
   };
@@ -1170,11 +1174,6 @@ PY
     description = "配置 Magpie S3 同步";
     timeout = "10min";
     script = s3Config;
-  };
-  systemd.user.services.magpie-install-update = mkTaskUnit {
-    description = "每日检查 Magpie 自更新";
-    timeout = "15min";
-    script = selfUpdateCheck;
   };
   systemd.user.services.magpie-install-services = mkTaskUnit {
     description = "异步拉起 magpie/bili 相关用户服务";
@@ -1239,7 +1238,6 @@ PY
           magpie-install-bili.service \
           magpie-install-context-mode.service \
           magpie-install-s3.service \
-          magpie-install-update.service \
           magpie-install-services.service \
           magpie-install-config.service || FAIL=1
 
@@ -1293,7 +1291,7 @@ PY
       # 不设 DISABLE_AUTOUPDATER: 该变量会把 magpie 钉在安装时的版本（"magpie keeps
       # it at the newest release while it runs (DISABLE_AUTOUPDATER=1 holds it)"）。
       # 现在允许自更新: settings.json 的 updateEvery=360（6h）决定检查频率，
-      # 兜底: magpie-install 每天最多主动 `magpie update` 一次（见下方脚本）。
+      # 日常更新由 Magpie 自身内置机制负责，本仓库不做定时兜底更新。
       Restart = "on-failure";
       RestartSec = "5s";
     };
