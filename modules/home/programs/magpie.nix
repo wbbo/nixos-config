@@ -3,7 +3,7 @@
 # 安装脚本、Codex、RTK 与 billion-context 都放在用户级服务中，
 # 避免下载阻塞 Home Manager 激活。Magpie 自己管理模型、网关和 Library 动态
 # 字段；本模块只补它不负责的稳定字段与 Linux 本机投影。
-{ config, pkgs, lib, ... }:
+{ pkgs, lib, ... }:
 let
   atlassianMcp = pkgs.writeShellScript "mcp-atlassian-local" ''
     unset PYTHONPATH

@@ -151,8 +151,8 @@ EOF
 
 ensure_policy() {
   # 自检: HKCU\Chrome (最常命中的键位) 已置 0 即认为就绪
-  if grep -A2 'Software..Policies..Google..Chrome\]' "$BOTTLE_DIR/user.reg" 2>/dev/null \
-      | grep -q '"HardwareAccelerationModeEnabled"=dword:00000000'; then
+  if grep -qF '"HardwareAccelerationModeEnabled"=dword:00000000' \
+      < <(grep -A2 'Software..Policies..Google..Chrome\]' "$BOTTLE_DIR/user.reg" 2>/dev/null); then
     log "XWeb 硬件加速策略已就位, 跳过"
     return 0
   fi
