@@ -23,6 +23,8 @@
 # secrets/secrets.yaml 为 sops 加密密文, 直接签入 git (Nix flake 读取需要文件被追踪)。
 # 接收者: 用 secrets/secrets.template.yaml 重建 → 填真实值 → 用自己的 age 公钥重加密
 # 覆盖后 commit 到自己的 fork (勿向原模板仓库回推自己的密文)。
+# Pi 运行时任务/会话状态，只保留在本机，不入库
+.pi/
 config.yaml
 /mihomo
 /NyxNiri
