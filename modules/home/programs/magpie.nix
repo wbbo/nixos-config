@@ -1,6 +1,5 @@
 # magpie —— 统一模型网关/路由 CLI（官方 install.sh 安装）
 #
-# 安装脚本、Codex、RTK 与 billion-context 都放在用户级服务中，
 # 避免下载阻塞 Home Manager 激活。Magpie 自己管理模型、网关和 Library 动态
 # 字段；本模块只补它不负责的稳定字段与 Linux 本机投影。
 { pkgs, lib, ... }:
@@ -8,6 +7,88 @@ let
   atlassianMcp = pkgs.writeShellScript "mcp-atlassian-local" ''
     unset PYTHONPATH
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
+  '';
+
+    set -o pipefail
+    MAGPIE="$HOME/.local/bin/magpie"
+    [ -x "$MAGPIE" ] || { echo "magpie 尚未安装" >&2; exit 127; }
+    CC="$(printf '%s\n' "$INFO" | ${pkgs.gawk}/bin/awk '
+      /magpie.s download/ {
+        for (i = 1; i <= NF; i++) {
+        }
+      }
+        for (i = 1; i <= NF; i++) {
+            print $i; exit
+          }
+        }
+      }
+    ')"
+        | ${pkgs.coreutils}/bin/sort -V | ${pkgs.coreutils}/bin/tail -n 1)"
+    fi
+    exec "$CC" "$@"
+  '';
+
+  # 该文件位于临时根上，重启后由本脚本补回 onboarding 与 Context7 MCP；
+    set -euo pipefail
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+path = Path(sys.argv[1])
+raw = b""
+bom = False
+doc = {}
+
+if path.exists():
+    raw = path.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+    except Exception as exc:
+        raise SystemExit(0)
+    if not isinstance(doc, dict):
+        raise SystemExit(0)
+
+doc["hasCompletedOnboarding"] = True
+servers = doc.get("mcpServers")
+if not isinstance(servers, dict):
+    servers = {}
+    doc["mcpServers"] = servers
+servers["context7"] = {
+    "type": "http",
+    "url": "https://mcp.context7.com/mcp",
+}
+
+encoded = (b"\xef\xbb\xbf" if bom else b"") + (
+    json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+).encode()
+if encoded == raw:
+    raise SystemExit(0)
+
+tmp = Path(name)
+try:
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(encoded)
+        stream.flush()
+        os.fsync(stream.fileno())
+    tmp.chmod(0o600)
+    tmp.replace(path)
+except Exception:
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    tmp.unlink(missing_ok=True)
+    raise
+PY
+  '';
+
+    set -o pipefail
+    if [ -x "$HOME/.local/bin/magpie" ]; then
+      fi
+    fi
   '';
 
   hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
@@ -107,7 +188,7 @@ def normalize_codex() -> None:
             entries = hooks[event]
             if not isinstance(entries, list):
                 continue
-            # Codex 只有 bili MCP lane，不能继承其它 agent 的 session hook。
+            # Codex 已不接 bili；这里只清掉历史遗留的 bili hook。
             hooks[event] = [
                 entry for entry in entries
                 if not any("billion-context" in cmd for cmd in hook_commands(entry))
@@ -303,7 +384,6 @@ PY
     ${pkgs.coreutils}/bin/mkdir -p "$HOME/.config/billion-context"
     ${pkgs.inotify-tools}/bin/inotifywait -m \
       -e close_write,move,create --format '%w%f' \
-      "$HOME" "$HOME/.codex" "$HOME/.config/billion-context" |
       while IFS= read -r file; do
         case "$file" in
           */.codex/hooks.json|*/.codex/config.toml) ${hookProjector} ;;
@@ -336,6 +416,30 @@ PY
             echo "magpie 安装完成: $("$HOME/.local/bin/magpie" --version 2>/dev/null)"
           else
             echo "警告: magpie 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-magpie）"
+            sleep 30
+            rc=1
+          fi
+        fi
+        ;;
+        elif [ ! -x "$HOME/.local/bin/magpie" ]; then
+          rc=1
+        else
+          # 成功后恢复；trap 保证失败/中断也不会把入口弄丢。
+            if [ -e "$CC_BACKUP" ] || [ -L "$CC_BACKUP" ]; then
+              mv -f "$CC_BACKUP" "$CC_WRAPPER"
+            fi
+          }
+          if [ -e "$CC_WRAPPER" ] || [ -L "$CC_WRAPPER" ]; then
+            mv -f "$CC_WRAPPER" "$CC_BACKUP"
+          fi
+            trap - EXIT
+            if [ -x "$CC_WRAPPER" ] && "$CC_WRAPPER" --version >/dev/null 2>&1; then
+            else
+              sleep 30
+              rc=1
+            fi
+          else
+            trap - EXIT
             sleep 30
             rc=1
           fi
@@ -655,6 +759,9 @@ in
   # （magpie library mcp here）需要一个长期稳定的路径；home.file 软链随
   # rebuild 更新而路径不变，且避免单文件脚本直接进 home.packages 无法并入环境。
   home.file.".local/bin/mcp-atlassian-local".source = atlassianMcp;
+  # force 用于替换 Magpie/官方安装器可能留下的同名软链。
+    force = true;
+  };
 
   # 首次安装由 magpie-install 尾部补写。
     if [ -x "$HOME/.local/bin/magpie" ]; then
@@ -667,6 +774,8 @@ in
   # 本机 Codex hook 投影；Magpie 同步回写后由 magpie-hooks-watch 再次收敛。
   home.activation.magpie-hooks = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     ${hookProjector} || true
+  '';
+
   '';
 
   # Magpie Web（与网关同进程）的长期登录 key。不把 key 写进 Nix store：

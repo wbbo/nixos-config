@@ -2,10 +2,9 @@
 >
 > **2026-12-29：Codex 已改为直连 Magpie（127.0.0.1:3425），不再经过 billion-context 的 8788 代理；下文涉及 Codex bili 代理的段落为历史记录。**
 
-主 agent（原生 Agent Teams/子任务），**Codex CLI** 接入 Magpie 并经 bili-context /
-context-mode 代理与工具链。
+主 agent（原生 Agent Teams/子任务），**Codex CLI** 直连 Magpie，并使用 context-mode
+工具链。
 
-> `.codex` 持久化（`modules/home/persist.nix`）与 Magpie Library 同步。
 
 ---
 
@@ -14,7 +13,7 @@ context-mode 代理与工具链。
 | 组件 | 角色 | 位置 / 安装方式 |
 |---|---|---|
 | Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、GUI 窗口、分组模型、额度、Library（skills/MCP/instructions）、状态行 | 官方 install.sh 无参数安装，默认桌面版（GUI 窗口 + CLI/TUI/Web UI）→ `~/.local/bin/magpie`，并生成菜单项 `~/.local/share/applications/magpie.desktop`；GTK3/WebKitGTK 4.1 运行库闭包经 nix-ld 提供，`/usr/lib` 探测点使安装器在 NixOS 上默认选带 GUI 版本（`modules/nixos/services.nix`）；`magpie.service` 用户单元 = `magpie serve --web=127.0.0.1:3430`（key 在 `~/.config/magpie/web.env`） |
-| Codex CLI 0.180.0 | 独立终端 Coding Agent：走 Magpie 网关 + bili 8788 代理 + context-mode 工具链 | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`）；日常更新由 Codex CLI 自身 `codex update` 负责 |
+| Codex CLI 0.180.0 | 独立终端 Coding Agent：走 Magpie 网关 + context-mode 工具链 | `~/.local/bin/codex`（`~/.codex/packages/standalone/current`）；日常更新由 Codex CLI 自身 `codex update` 负责 |
 | tmux | `teammateMode="tmux"` 给原生 teammate 开独立 pane | `home.packages`（需 `./build.sh` 后才进 PATH） |
 
 安装/补装链：`magpie-install.service` 是**纯异步调度服务**（缺失检查 + `--no-block` 触发、秒级返回，5min 超时），本身不做下载和配置：
@@ -28,10 +27,6 @@ context-mode 代理与工具链。
 Codex CLI（独立终端 agent）
         ▼
 Magpie 127.0.0.1:3425 → 分组上游
-        │  openai_base_url 经 hookProjector 改写为
-        │  http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...
-        ▼
-bili-proxy-codex (8788) → billion-context 窗口对齐/压缩
         │
         └─ context-mode 插件 hooks（hooks.state 已信任）
 ```
@@ -44,7 +39,7 @@ bili-proxy-codex (8788) → billion-context 窗口对齐/压缩
 
 | 文件 | 内容 |
 |---|---|
-| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 把 `openai_base_url` / `[model_providers.magpie].base_url` 的直连 3425 地址幂等改写为 bili 前缀链 `http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...`（Codex 流量走 `bili-proxy-codex.service`，8788 隔离代理） |
+| `~/.codex/config.toml` | Magpie 写入 `model_provider=magpie`、`model=group/deepseek-flash`、`model_catalog_json`；`codex-settings` 钩子补 `project_doc_max_bytes=65536`、内置 `[tui].status_line` 与 `[features.async_compaction]`（`enabled=true`、`model_async_compact_threshold_percent=80`），并清理自定义状态行 provider 字段；`hookProjector` 只把历史遗留的 `/bili/` 前缀还原为直连 3425，不再把 Codex 套进 bili，并清理旧 bili hook |
 | `~/.pi/agent/settings.json` | `hookProjector` 的 `ensure_pi_settings` 投影 `npmCommand`、`selfUpdateCommand` 与 `compaction`（`enabled=true`、`keepRecentTokens=20000`、`magpie/group/deepseek-flash` 的 `reserveTokens=200000`，即 1000000 窗口的 80% 约 800000 触发） |
 
 > `codexAsyncCompactPercent=80`，`modelOutputs` 与两个路由组的 `output` 均为 `128000`；
@@ -138,24 +133,8 @@ Winc 标签名优先级：`手动名（state.json names）> 远端标签 > OSC 0
   更新由 pi 的包更新能力负责。`bili-guards` 同时幂等写入 `autoUpdate=false`，禁止 bili 自身后台
   更新与 pi 的包管理冲突。`biliDaemon` 本身不改随 S3 同步的
   `~/.config/billion-context/billion-context.json`，仅由 `bili-guards` 收敛压缩守卫字段与 `autoUpdate`。
-- Codex 保留固定隔离代理：`systemd.user.services.bili-proxy-codex` 由
-  `modules/home/programs/magpie.nix` 的 `biliDaemon 8788 codex` 包装脚本常驻
-  `node ~/.local/lib/node_modules/billion-context/dist/index.js start --host 127.0.0.1
-  --port 8788`（`Restart=always`），使用独立
-  `BILI_SESSIONS_DIR=~/.local/share/billion-context/sessions-codex`。bili 官方要求每个
-  `index.db` 只保留一个长期写入者；此前与默认目录共用时启动扫描大库会触发
-  split-brain/`verifyDrift`（实测 RSS 约 2.4 GiB）。`ConditionPathExists` 等
-  `magpie-install` 装好 bili 后才启动，`magpie-install` 末尾与 HM 激活也会
-  `systemctl --user start bili-proxy-codex.service`；HM 激活末尾的
-  `bili-proxy.service` 软链。启动前若目标端口被会话级代理占用，包装脚本用 TCP 连接探测端口
-  是否仍被监听，等待其随会话退出再接管 —— **不能杀**，否则会断活跃会话的模型流量；不用
-  `/__bili/health` 是因为负载高时健康接口可能超过 1s 不响应，误判会触发 `EADDRINUSE` 重启循环。
-- Codex 也走独立 bili：`hookProjector` 的 `normalize_codex_config()` 在 bili 已安装时把
-  `openai_base_url` 与 `[model_providers.magpie].base_url` 的 `http://127.0.0.1:3425/...`
-  幂等改写为 `http://127.0.0.1:8788/bili/http://127.0.0.1:3425/...`（`hookWatch` 监听
-  `~/.codex/config.toml`，`magpie codex` 重写回直连后自动收敛），使 Codex 流量经
-  `bili-proxy-codex`（8788）的窗口对齐/上下文压缩（bili 日志出现
-  `[codex-responses-ws]`、`[codex] effective window clamped`）。
+- Codex 不接 bili：直连 `http://127.0.0.1:3425/...`；`normalize_codex_config()`
+  只把历史遗留的 `/bili/` 前缀还原为直连，并清理旧 bili hook。
 
 ## 八、同步与投影边界（2026-12-19）
 
