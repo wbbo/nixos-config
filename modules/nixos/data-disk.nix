@@ -93,6 +93,28 @@ let
     ''
       set -u
       ROOT=${lib.escapeShellArg cfg.mountRoot}
+
+      # 幂等 + 去重：mountpoint -q 只回答“挂没挂”，回答不了“挂的是不是同一个目录”，
+      # 同源重跑（每次 nixos-rebuild switch 会重启相关 .mount 单元，外加 hotplug path）
+      # 就会多叠一层 -> umount 要多次、findmnt 噪声大。改用 stat 的 dev:ino 判同目录。
+      exec 9>/run/lock/extra-dir-binds.lock
+      ${pkgs.util-linux}/bin/flock -n 9 || exit 0
+      top() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -1; }
+      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -2 | head -1; }
+      drop_dup() {
+        while [ -n "$(second "$1")" ] && [ "$(top "$1")" = "$(second "$1")" ]; do
+          ${pkgs.util-linux}/bin/umount "$1" 2>/dev/null || break
+        done
+      }
+      ensure_bind() {
+        [ -d "$1" ] && [ -d "$2" ] || return 0
+        if [ "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$1" 2>/dev/null)" = \
+             "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$2" 2>/dev/null)" ]; then
+          drop_dup "$2"
+          return 0
+        fi
+        ${pkgs.util-linux}/bin/mount --bind "$1" "$2" || true
+      }
     ''
     + lib.concatStringsSep "\n" (
       lib.mapAttrsToList (
@@ -111,9 +133,7 @@ let
                 chown ${owner}:${userGroup} "$p" || true
               fi
             done
-            if ! ${pkgs.util-linux}/bin/mountpoint -q "$dst"; then
-              ${pkgs.util-linux}/bin/mount --bind "$src" "$dst" || true
-            fi
+            ensure_bind "$src" "$dst"
           fi
         ''
       ) cfg.dirs

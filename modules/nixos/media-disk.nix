@@ -8,6 +8,19 @@
 # 与 data-disk.nix 的分工:
 #   - data-disk.nix 的 mountRoot 已指向 /persist/hot，承载 code/.codex；
 #   - 本模块独立挂载 label=data 到 /persist/extra/data，承载媒体/文档，互不遮蔽。
+#
+# === 叠挂的成因与处理 (2026-12-29 实测) ===
+# 正确层序: 盘上目录 bind 到 /persist/home/<user>/<dir> → impermanence 的
+# home-<user>-<dir>.mount 再 bind 到 /home/<user>/<dir>。
+# 实测: 三次切换后 /home/wbb/Documents 叠了 3 层 (mntid 61 源 nvme、
+# 952 与 1202 同为 sda 源)，umount 要逐层 3 次。
+# 成因: 每次 nixos-rebuild switch 都会重启内容变化的 .mount 单元；bind 类型
+# (Type=none + Options=bind) 重启时并不保证先 umount，于是同目标再叠一层。
+# 处理: 本脚本用 stat 的 dev:ino 判同目录（src 与 dst 指向同一目录就跳过）
+# 而不是 mountpoint -q，并用 drop_dup 把完全相同的顶层抖掉；impermanence
+# 生成的 unit 不在本仓可控范围，单次 switch 仍可能新增一层，但不会无限累积。
+# 注: 不用 findmnt 比对 SOURCE —— 源在 @persist/hot-data 这类
+# “挂载根不为 /” 的子卷上时，device[/root] 会带上前缀，字串比较必然不等。
 { config, lib, pkgs, ... }:
 
 let
@@ -47,6 +60,29 @@ let
       if ! ${pkgs.util-linux}/bin/mountpoint -q "$disk"; then
         exit 0
       fi
+
+      # 幂等 + 去重。（详见文件头“叠挂”说明）
+      # mountpoint -q 只回答“挂没挂”，回答不了“挂的是不是同一个目录”，因此同源
+      # 重跑（每次 nixos-rebuild switch 都会重启相关的 .mount 单元）就会多叠一层。
+      exec 9>/run/lock/media-dir-binds.lock
+      ${pkgs.util-linux}/bin/flock -n 9 || exit 0
+      top() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -1; }
+      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -2 | head -1; }
+      drop_dup() {
+        # 只删“完全相同的相邻两层”（device[/root] 字串相等），不同源不动
+        while [ -n "$(second "$1")" ] && [ "$(top "$1")" = "$(second "$1")" ]; do
+          ${pkgs.util-linux}/bin/umount "$1" 2>/dev/null || break
+        done
+      }
+      ensure_bind() {
+        [ -d "$1" ] && [ -d "$2" ] || return 0
+        if [ "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$1" 2>/dev/null)" = \
+             "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$2" 2>/dev/null)" ]; then
+          drop_dup "$2"
+          return 0
+        fi
+        ${pkgs.util-linux}/bin/mount --bind "$1" "$2" || true
+      }
     ''
     + lib.concatStringsSep "\n" (
       map (dir: ''
@@ -58,9 +94,7 @@ let
             ${pkgs.coreutils}/bin/chown ${owner}:${userGroup} "$p" || true
           fi
         done
-        if ! ${pkgs.util-linux}/bin/mountpoint -q "$dst"; then
-          ${pkgs.util-linux}/bin/mount --bind "$src" "$dst" || true
-        fi
+        ensure_bind "$src" "$dst"
       '') cfg.dirs
     )
     + ''

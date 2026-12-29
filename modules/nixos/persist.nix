@@ -13,9 +13,11 @@
 #  声明；目录级 bind 行为等价，权限按 /persist 源端 0700 wbb 复制)
 { config, lib, pkgs, ... }:
 {
-  # uid/gid 分配表持久化 (impermanence): 根分区每次重启重置, 若不持久化
-  # /var/lib/nixos, 未写死 uid 的用户 (wbb/greeter/rtkit...) 每次重启
-  # 重新分配 ID → /persist 持久化文件属主错位。迁移前需先拷贝现有数据:
+  # uid/gid 分配表持久化 (impermanence): @root 是**可丢弃**层（重装/回滚
+  # generation 后复位），但**不会每次重启自动清空** —— 本仓没有 root 回滚
+  # 机制（snapper 只管 /persist，grub-btrfs 已移除）。不持久化 /var/lib/nixos
+  # 的风险在于重装/回滚：未写死 uid 的用户 (wbb/greeter/rtkit...) 会重新分配
+  # ID → /persist 里已有文件的属主错位。迁移前需先拷贝现有数据：
   #   sudo mkdir -p /persist/var/lib/nixos && sudo cp -a /var/lib/nixos/. /persist/var/lib/nixos/
   environment.persistence."/persist".directories = [
     "/var/lib/nixos"
