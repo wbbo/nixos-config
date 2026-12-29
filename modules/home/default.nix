@@ -141,6 +141,10 @@
     brightnessctl # 亮度(笔记本)
     pavucontrol   # 音量图形控制
 
+    # Nix 语言服务/格式化: pi-lens 的 Nix LSP 依赖 nixd，nixfmt 供格式化
+    nixd
+    nixfmt
+
     # GTK 明暗主题 (theme-sync 切换 adw-gtk3 / adw-gtk3-dark, 需先安装)
     adw-gtk3
 
