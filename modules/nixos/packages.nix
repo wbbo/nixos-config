@@ -1,6 +1,20 @@
 # 系统级程序与软件包
 { pkgs, ... }:
 {
+  ### /bin/bash 兼容链
+  # NixOS 的根上只有 /bin/sh (指向 bash-interactive 的 sh), **没有 /bin/bash**。
+  # 于是任何写死 `#!/bin/bash` 的脚本 (第三方 install.sh、npm 包的 bin 包装)
+  # 都会 bad interpreter: No such file or directory —— 而 bash 其实早就装了
+  # (programs.bash.enable 已把 bash-interactive 放进系统 profile,
+  # /run/current-system/sw/bin/bash 存在, 也在 /etc/shells 里)。缺的只是这个路径。
+  # 补法: /bin 是只读的, 也没有对应 NixOS 选项 (environment.binsh 只管 /bin/sh,
+  # 且要求是能跑 login shell 的解释器), 所以用 tmpfiles L+ 建强制软链,
+  # 每次 activation/启动重建。取 bashInteractive 而非 bash: 与 /bin/sh 同包,
+  # 带 readline 等交互补全依赖。
+  systemd.tmpfiles.rules = [
+    "L+ /bin/bash - - - - ${pkgs.bashInteractive}/bin/bash"
+  ];
+
   ### 基础程序(系统级安装;/etc/shells、vendor 补全由此注册)
   # git / neovim / kitty / firefox 等用户程序由 Home Manager 统一管理(见 modules/home)
   # 注: programs.git.enable 只是把 git 包放系统环境 + 生成 /etc/gitconfig,

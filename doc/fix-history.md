@@ -368,3 +368,24 @@ Mocha×Light (`#cdd6f4` 中性) → Mauve → Latte×Light (近白, 用户终选
 
 **换主题操作清单**: 上述四处同改 → `./build.sh`。niri 经 config 热重载**即时**
 生效 (桌面光标无需重启), GTK 应用新开窗口生效, 非 GTK 应用注销重登或重启该应用。
+
+2026-12-29 `/bin/bash` 不存在（`#!/bin/bash` 脚本 bad interpreter）:
+
+**现象**: 第三方 `install.sh`、npm 包的 bin 包装只要 shebang 写死 `#!/bin/bash`,
+就报 `bad interpreter: No such file or directory`; 直觉上像"没装 bash", 实际
+`/run/current-system/sw/bin/bash` 早就存在 (programs.bash.enable), 也在
+`/etc/shells` 里。
+
+**根因**: NixOS 根文件系统的 `/bin` 下只提供 `/bin/sh` (指向 bash-interactive
+的 sh), **从不提供 /bin/bash**; 且没有对应 NixOS 选项 —— `environment.binsh`
+只管 `/bin/sh`, 而且要求解释器能跑 login shell。nix-ld 只影响 ELF 动态链接,
+对 shebang 路径无效。
+
+**修复**: `modules/nixos/packages.nix` 加 tmpfiles 强制软链
+`L+ /bin/bash → ${pkgs.bashInteractive}/bin/bash` (`/bin` 只读, 只能由
+activation 期的 tmpfiles 建; 取 bashInteractive 与 `/bin/sh` 同包)。
+
+**验证**: `nix eval .#nixosConfigurations.nixos.config.systemd.tmpfiles.rules` 见该行 →
+`nixos-rebuild build --flake .#nixos` 通过 → 构建产物的
+`lib/tmpfiles.d/00-nixos.conf:6` 含该行; 切换后 `ls -l /bin/bash`、
+`bash -c 'echo ok'` 直接可用 (不经 `/run/current-system/sw/bin` 前缀)。
