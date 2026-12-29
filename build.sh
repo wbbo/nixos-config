@@ -213,8 +213,6 @@ preflight_hm_clobber() {
         continue 2
       fi
     done
-    if [ "$n" -eq 0 ]; then
-    fi
     n=$((n + 1))
     warn "  $h/$rel"
   done < <(find "$hf" ! -type d -print0 2>/dev/null || true)
