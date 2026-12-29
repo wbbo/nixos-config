@@ -156,24 +156,22 @@ def normalize_codex_config() -> None:
             return None
         for prefix in bili_prefixes:
             if value.startswith(prefix):
-                rest = value[len(prefix):]
+                rest = value.removeprefix(prefix)
                 if rest.startswith(("http://127.0.0.1:3425", "http://localhost:3425")):
                     return rest
         return None
 
     for key in ("openai_base_url", "experimental_realtime_ws_base_url"):
-        current = unwrap_str(doc.get(key))
-        direct = unwrap_bili_url(current)
-        if direct is not None and direct != current:
+        direct = unwrap_bili_url(unwrap_str(doc.get(key)))
+        if direct is not None:
             doc[key] = direct
             changed = True
     providers = doc.get("model_providers")
     if isinstance(providers, dict):
         magpie = providers.get("magpie")
         if isinstance(magpie, dict):
-            current = unwrap_str(magpie.get("base_url"))
-            direct = unwrap_bili_url(current)
-            if direct is not None and direct != current:
+            direct = unwrap_bili_url(unwrap_str(magpie.get("base_url")))
+            if direct is not None:
                 magpie["base_url"] = direct
                 changed = True
 
