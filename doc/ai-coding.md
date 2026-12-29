@@ -1,4 +1,6 @@
 
+>
+> **2026-12-29：Codex 已改为直连 Magpie（127.0.0.1:3425），不再经过 billion-context 的 8788 代理；下文涉及 Codex bili 代理的段落为历史记录。**
 
 主 agent（原生 Agent Teams/子任务），**Codex CLI** 接入 Magpie 并经 bili-context /
 context-mode 代理与工具链。

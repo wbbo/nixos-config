@@ -137,15 +137,12 @@ def normalize_codex_config() -> None:
         return
     changed = False
 
-    # Codex 走 bili 代理链（对照 wbb@10.65.4.29）：把 Magpie 直连地址
-    # （http://127.0.0.1:3425/...）改写为 bili 的 /bili/ 前缀链，让 Codex 流量
-    # 同样经过 billion-context 的窗口对齐/上下文压缩。仅当 bili 已安装时改写；
-    # `magpie codex` 重写回直连后由 hookWatch 再次收敛（幂等）。
-    bili_dist = (
-        HOME / ".local" / "lib" / "node_modules" / "billion-context" / "dist" / "index.js"
+    # Codex 直连 Magpie，不再经过 billion-context 的 8788 代理。
+    # 旧配置可能仍带 /bili/ 前缀；这里幂等还原为直连地址。
+    bili_prefixes = (
+        "http://127.0.0.1:8788/bili/",
+        "http://localhost:8788/bili/",
     )
-    bili_prefix = "http://127.0.0.1:8788/bili/"
-    magpie_origins = ("http://127.0.0.1:3425", "http://localhost:3425")
 
     def unwrap_str(value):
         if value is None:
@@ -154,31 +151,31 @@ def normalize_codex_config() -> None:
             value = value.unwrap()
         return value if isinstance(value, str) else None
 
-    def bili_wrap_url(value):
+    def unwrap_bili_url(value):
         if not isinstance(value, str):
             return None
-        if value.startswith(bili_prefix) or value.startswith(
-            "http://localhost:8788/bili/"
-        ):
-            return None
-        for origin in magpie_origins:
-            if value == origin or value.startswith(origin + "/"):
-                return bili_prefix + value
+        for prefix in bili_prefixes:
+            if value.startswith(prefix):
+                rest = value[len(prefix):]
+                if rest.startswith(("http://127.0.0.1:3425", "http://localhost:3425")):
+                    return rest
         return None
 
-    if bili_dist.exists():
-        wrapped = bili_wrap_url(unwrap_str(doc.get("openai_base_url")))
-        if wrapped is not None:
-            doc["openai_base_url"] = wrapped
+    for key in ("openai_base_url", "experimental_realtime_ws_base_url"):
+        current = unwrap_str(doc.get(key))
+        direct = unwrap_bili_url(current)
+        if direct is not None and direct != current:
+            doc[key] = direct
             changed = True
-        providers = doc.get("model_providers")
-        if isinstance(providers, dict):
-            magpie = providers.get("magpie")
-            if isinstance(magpie, dict):
-                wrapped = bili_wrap_url(unwrap_str(magpie.get("base_url")))
-                if wrapped is not None:
-                    magpie["base_url"] = wrapped
-                    changed = True
+    providers = doc.get("model_providers")
+    if isinstance(providers, dict):
+        magpie = providers.get("magpie")
+        if isinstance(magpie, dict):
+            current = unwrap_str(magpie.get("base_url"))
+            direct = unwrap_bili_url(current)
+            if direct is not None and direct != current:
+                magpie["base_url"] = direct
+                changed = True
 
     hooks = doc.get("hooks")
     hook_events = set()
@@ -316,33 +313,6 @@ PY
         esac
       done
   '';
-
-  # billion-context 常驻代理：仅 Codex 保留固定 8788（systemd 常驻）；
-  # 会话代理。bili 本体由 magpie-install 非声明式安装到 ~/.local（不在 nix
-  # store），故由 ConditionPathExists 等安装后再启动。若目标端口正被会话级代理
-  # 占用（本会话启动时 hook 派生的 armed 实例），先等它随会话退出再接管 ——
-  # 不能杀它，否则会断掉活跃会话的模型流量；bili start 端口忙会直接失败。
-  # 每个常驻服务使用独立 sessions 目录：bili 官方要求每个 index.db 只有一个
-  # 长期写入者；与默认目录共用时启动扫描大库会触发 split-brain/verifyDrift
-  biliDaemon = port: lane:
-    pkgs.writeShellScript "bili-daemon-${port}" ''
-      set -o pipefail
-      export BILI_SESSIONS_DIR="$HOME/.local/share/billion-context/sessions-${lane}"
-      ${pkgs.coreutils}/bin/mkdir -p "$BILI_SESSIONS_DIR"
-      BILI_ENTRY="$HOME/.local/lib/node_modules/billion-context/dist/index.js"
-      busy=0
-      # 用 TCP 连接判断端口是否仍被监听，而不是 /__bili/health：bili 负载高时
-      # 健康接口可能超过 1s 才响应（实测 8787 在 2s 超时下失败），误判端口空闲会
-      # 直接 exec 出 EADDRINUSE，随后 Restart=always 每 3s 重启一次。
-      while ${pkgs.coreutils}/bin/timeout 1 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/${port}' 2>/dev/null; do
-        if [ "$busy" = 0 ]; then
-          echo "bili: ${port} held by another instance (e.g. session-owned proxy); waiting for it to exit"
-          busy=1
-        fi
-        sleep 5
-      done
-      exec ${pkgs.nodejs}/bin/node "$BILI_ENTRY" start --host 127.0.0.1 --port ${port}
-    '';
 
   # 避免慢速大文件下载阻塞主服务 magpie-install 与彼此；安装成功后回触主服务
   toolInstall = pkgs.writeShellScript "magpie-install-tool" ''
@@ -665,7 +635,6 @@ PY
     set -o pipefail
     ${sdSystemctl}
     _sd start magpie.service --no-block || true
-    _sd start bili-proxy-codex.service --no-block || true
   '';
 
   configProjection = pkgs.writeShellScript "magpie-install-config" ''
@@ -676,25 +645,6 @@ PY
     ${hookProjector} || true
     ${biliGuards} || echo "警告: bili 压缩守卫投影失败（稍后由 watcher 重试）"
   '';
-
-  biliProxyUnit = label: port: lane: {
-    Unit = {
-      Description = "billion-context proxy for ${label} (user zone ${port})";
-      After = [ "network.target" ];
-      ConditionPathExists = "%h/.local/lib/node_modules/billion-context/dist/index.js";
-    };
-    Service = {
-      Type = "simple";
-      ExecStart = biliDaemon port lane;
-      Restart = "always";
-      RestartSec = 3;
-      KillSignal = "SIGTERM";
-      # 活跃会话下 bili 关闭要收尾请求并回刷 WAL；实测 20s 会被 systemd SIGKILL，
-      # 给足以避免 rebuild 时强杀导致 index.db/WAL 停在进行中的状态。
-      TimeoutStopSec = 60;
-    };
-    Install.WantedBy = [ "default.target" ];
-  };
 
 in
 {
@@ -873,12 +823,11 @@ PY
   '';
 
   # 旧版本曾把 bili 共享守护声明为 bili.service，也用过固定 8787 的
-  # bili-proxy.service；Home Manager 只切换新代际软链，不会删除旧代际遗留的
-  # user unit。这里在激活末尾幂等清理这两个遗留单元，只保留 Codex 的
-  # bili-proxy-codex.service（8788）。
+  # bili-proxy.service 与 Codex 专用 8788 代理；Home Manager 只切换新代际
+  # 软链，不会删除旧代际遗留的 user unit。这里在激活末尾幂等清理这些遗留单元。
   home.activation.cleanupLegacyBiliUnit = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
     ${sdSystemctl}
-    for _legacy_unit in bili.service bili-proxy.service; do
+    for _legacy_unit in bili.service bili-proxy.service bili-proxy-codex.service; do
       _legacy_file="$HOME/.config/systemd/user/$_legacy_unit"
       _legacy_wants="$HOME/.config/systemd/user/default.target.wants/$_legacy_unit"
       if [ -L "$_legacy_file" ] || [ -e "$_legacy_file" ]; then
@@ -1033,7 +982,6 @@ PY
     Install.WantedBy = [ "default.target" ];
   };
 
-  systemd.user.services.bili-proxy-codex = biliProxyUnit "Codex" "8788" "codex";
 
   systemd.user.services.magpie = {
     Unit = {
