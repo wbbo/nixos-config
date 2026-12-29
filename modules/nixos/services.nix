@@ -47,6 +47,7 @@ in
   services.power-profiles-daemon.enable = true;
 
   # MCE (机器检查异常) 记录解码 —— i9-13900KF 存在 Vmin Shift 不可逆劣化
+  # (2026-09 确诊: 随机用户态 SIGSEGV + MCE, nix/pigma/rime_deployer
   # 多进程受累), rasdaemon 持续解码 MCE 供观测缓解效果与劣化速度:
   #   ras-mc-ctl --summary / --errors
   # (26.05 module 位于 hardware.rasdaemon, 非 services.hardware)

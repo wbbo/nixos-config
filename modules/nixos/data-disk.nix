@@ -198,6 +198,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${mountScript}";
+        # 挂载完成后再刷新依赖数据盘的 bind：extra-dir-binds（code/.codex）
         # 与 bottles-data 在开机无盘时已按“跳过”成功并 RemainAfterExit，
         # 仅挂载不会让它们重新执行 —— 热插拔后必须 restart 才能把额外盘
         # bind 到 /persist 路径。两个脚本都幂等（已是目标 bind 则跳过），

@@ -84,6 +84,7 @@
     GDK_BACKEND = "wayland";
     TERMINAL = "kitty";
     TERM = "kitty";
+    # TUI 的颜色深度探测 (supports-color getColorDepth) 只认
     # TERM=xterm-kitty (TERM_ENVS 表) 或 COLORTERM=truecolor/24bit 或 TMUX,
     # 裸 "kitty" 且无 COLORTERM 会判成无色 → 正文/粗体/标题全部降级为默认前景
     # (Codex CLI 自带 ratatui 主题, 不查该值, 所以同样 env 下仍有颜色)。

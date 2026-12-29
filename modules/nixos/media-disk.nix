@@ -6,6 +6,7 @@
 # 多硬盘场景: 可改 label 选择另一块数据盘; 目录列表在 local.nix 配置。
 #
 # 与 data-disk.nix 的分工:
+#   - data-disk.nix 的 mountRoot 已指向 /persist/hot，承载 code/.codex；
 #   - 本模块独立挂载 label=data 到 /persist/extra/data，承载媒体/文档，互不遮蔽。
 { config, lib, pkgs, ... }:
 

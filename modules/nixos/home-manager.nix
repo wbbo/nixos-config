@@ -6,6 +6,7 @@
 # (曾例: HM 外部装好工具后配置一直未生效, 2026-08-23 实测踩坑)。
 # 解法: NixOS activation script 每次 nixos-rebuild switch 无条件执行, 在此
 # restart HM 服务 → 全部激活钩子以最新 secrets 重跑 (幂等, 稳态 <1s)。
+# 工具补装/自检服务 (magpie-install / nvm-install) 的触发
 # 放在 HM 激活钩子 triggerToolInstallers (modules/home/programs/magpie.nix)：
 # 不在本脚本用 `systemctl --user --machine` 触发，原因有二：
 # 1) 本脚本先于 switch-to-configuration 执行，此时 HM unit 软链还是旧代际，
