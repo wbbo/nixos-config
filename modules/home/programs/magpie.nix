@@ -1,5 +1,6 @@
 # magpie —— 统一模型网关/路由 CLI（官方 install.sh 安装）
 #
+# 安装脚本、Codex、RTK 与 billion-context 都放在用户级服务中，
 # 避免下载阻塞 Home Manager 激活。Magpie 自己管理模型、网关和 Library 动态
 # 字段；本模块只补它不负责的稳定字段与 Linux 本机投影。
 { pkgs, lib, ... }:
@@ -7,88 +8,6 @@ let
   atlassianMcp = pkgs.writeShellScript "mcp-atlassian-local" ''
     unset PYTHONPATH
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
-  '';
-
-    set -o pipefail
-    MAGPIE="$HOME/.local/bin/magpie"
-    [ -x "$MAGPIE" ] || { echo "magpie 尚未安装" >&2; exit 127; }
-    CC="$(printf '%s\n' "$INFO" | ${pkgs.gawk}/bin/awk '
-      /magpie.s download/ {
-        for (i = 1; i <= NF; i++) {
-        }
-      }
-        for (i = 1; i <= NF; i++) {
-            print $i; exit
-          }
-        }
-      }
-    ')"
-        | ${pkgs.coreutils}/bin/sort -V | ${pkgs.coreutils}/bin/tail -n 1)"
-    fi
-    exec "$CC" "$@"
-  '';
-
-  # 该文件位于临时根上，重启后由本脚本补回 onboarding 与 Context7 MCP；
-    set -euo pipefail
-import json
-import os
-import sys
-import tempfile
-from pathlib import Path
-
-path = Path(sys.argv[1])
-raw = b""
-bom = False
-doc = {}
-
-if path.exists():
-    raw = path.read_bytes()
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    try:
-        doc = json.loads(raw.decode("utf-8-sig"))
-    except Exception as exc:
-        raise SystemExit(0)
-    if not isinstance(doc, dict):
-        raise SystemExit(0)
-
-doc["hasCompletedOnboarding"] = True
-servers = doc.get("mcpServers")
-if not isinstance(servers, dict):
-    servers = {}
-    doc["mcpServers"] = servers
-servers["context7"] = {
-    "type": "http",
-    "url": "https://mcp.context7.com/mcp",
-}
-
-encoded = (b"\xef\xbb\xbf" if bom else b"") + (
-    json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-).encode()
-if encoded == raw:
-    raise SystemExit(0)
-
-tmp = Path(name)
-try:
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(encoded)
-        stream.flush()
-        os.fsync(stream.fileno())
-    tmp.chmod(0o600)
-    tmp.replace(path)
-except Exception:
-    try:
-        os.close(fd)
-    except OSError:
-        pass
-    tmp.unlink(missing_ok=True)
-    raise
-PY
-  '';
-
-    set -o pipefail
-    if [ -x "$HOME/.local/bin/magpie" ]; then
-      fi
-    fi
   '';
 
   hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
@@ -314,6 +233,7 @@ def ensure_pi_settings() -> None:
     if not agent_sync:
         # pi 默认要到窗口减 reserveTokens（1000000-16384≈983616，98%）才自动压缩；
         # 网关给 group/deepseek-flash 的窗口是 1000000，reserve 200000 使其在
+        # 800000（80%）触发，与 Codex 的 80% 阈值对齐。
         desired["compaction"] = {
             "enabled": True,
             "keepRecentTokens": 20000,
@@ -369,14 +289,6 @@ PY
     fi
     ${pkgs.coreutils}/bin/chmod 600 "$CFG"
   '';
-  # 要到窗口减 16384（约 98%）才压缩，显式 80% 后按窗口比例动态计算（1M 时约 800000）。
-    set -o pipefail
-    # nix 投影不覆盖。未开启或缺少 sync.json 时继续写本机 80% 阈值。
-    if [ -r "$HOME/.config/magpie/sync.json" ] && \
-      ${pkgs.jq}/bin/jq -e '.agentFiles == true' "$HOME/.config/magpie/sync.json" >/dev/null 2>&1; then
-      exit 0
-    fi
-  '';
   hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
     set -o pipefail
     ${hookProjector}
@@ -384,6 +296,7 @@ PY
     ${pkgs.coreutils}/bin/mkdir -p "$HOME/.config/billion-context"
     ${pkgs.inotify-tools}/bin/inotifywait -m \
       -e close_write,move,create --format '%w%f' \
+      "$HOME" "$HOME/.codex" "$HOME/.config/billion-context" |
       while IFS= read -r file; do
         case "$file" in
           */.codex/hooks.json|*/.codex/config.toml) ${hookProjector} ;;
@@ -392,7 +305,10 @@ PY
       done
   '';
 
+  # 大工具（magpie / codex / pi）的独立后台安装器。
+  # 由 systemd.user.services.magpie-install-{magpie,codex,pi} 异步调用，
   # 避免慢速大文件下载阻塞主服务 magpie-install 与彼此；安装成功后回触主服务
+  # 重跑一次以收敛配置（S3、hooks、context-mode 等）。
   toolInstall = pkgs.writeShellScript "magpie-install-tool" ''
     set -o pipefail
     TOOL="$1"
@@ -421,30 +337,6 @@ PY
           fi
         fi
         ;;
-        elif [ ! -x "$HOME/.local/bin/magpie" ]; then
-          rc=1
-        else
-          # 成功后恢复；trap 保证失败/中断也不会把入口弄丢。
-            if [ -e "$CC_BACKUP" ] || [ -L "$CC_BACKUP" ]; then
-              mv -f "$CC_BACKUP" "$CC_WRAPPER"
-            fi
-          }
-          if [ -e "$CC_WRAPPER" ] || [ -L "$CC_WRAPPER" ]; then
-            mv -f "$CC_WRAPPER" "$CC_BACKUP"
-          fi
-            trap - EXIT
-            if [ -x "$CC_WRAPPER" ] && "$CC_WRAPPER" --version >/dev/null 2>&1; then
-            else
-              sleep 30
-              rc=1
-            fi
-          else
-            trap - EXIT
-            sleep 30
-            rc=1
-          fi
-        fi
-        ;;
       codex)
         if [ -x "$HOME/.local/bin/codex" ] && "$HOME/.local/bin/codex" --version >/dev/null 2>&1; then
           echo "Codex CLI 已就绪，跳过安装"
@@ -457,14 +349,6 @@ PY
             echo "Codex CLI 安装完成: $("$HOME/.local/bin/codex" --version 2>/dev/null)"
           else
             echo "警告: codex 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-codex）"
-            sleep 30
-            rc=1
-          fi
-        fi
-        ;;
-        else
-          if ${pkgs.curl}/bin/curl --connect-timeout 10 --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
-          else
             sleep 30
             rc=1
           fi
@@ -742,8 +626,6 @@ PY
   configProjection = pkgs.writeShellScript "magpie-install-config" ''
     set -o pipefail
     ${toolPath}
-    if [ -x "$HOME/.local/bin/magpie" ]; then
-    fi
     ${hookProjector} || true
     ${biliGuards} || echo "警告: bili 压缩守卫投影失败（稍后由 watcher 重试）"
   '';
@@ -759,23 +641,10 @@ in
   # （magpie library mcp here）需要一个长期稳定的路径；home.file 软链随
   # rebuild 更新而路径不变，且避免单文件脚本直接进 home.packages 无法并入环境。
   home.file.".local/bin/mcp-atlassian-local".source = atlassianMcp;
-  # force 用于替换 Magpie/官方安装器可能留下的同名软链。
-    force = true;
-  };
-
-  # 首次安装由 magpie-install 尾部补写。
-    if [ -x "$HOME/.local/bin/magpie" ]; then
-    fi
-  '';
-
-    ${ompCompaction} || true
-  '';
 
   # 本机 Codex hook 投影；Magpie 同步回写后由 magpie-hooks-watch 再次收敛。
   home.activation.magpie-hooks = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     ${hookProjector} || true
-  '';
-
   '';
 
   # Magpie Web（与网关同进程）的长期登录 key。不把 key 写进 Nix store：
@@ -956,6 +825,7 @@ PY
   # 1) NixOS 激活先于 switch-to-configuration，HM unit 软链仍指向旧代际，
   #    在那里 start magpie-install 跑的是旧脚本（新加的检测要等下一轮 timer）；
   # 2) switch 窗口内 `--user --machine` 可能整段不可达（实测 30s 轮询超时被静默
+  #    跳过（2026-12-25 的工具检测曾因此漏掉）。
   # HM 激活此时已通过 reloadSystemd 连上用户 manager，且单元软链已是新代际；
   # 复用 HM 自身的 XDG_RUNTIME_DIR 兜底调 systemctl --user。nvm-install
   # 轻量重启（已装秒退），magpie-install 下载类只异步 start（不
@@ -1012,6 +882,7 @@ PY
 
   systemd.user.services.magpie-install = {
     Unit = {
+      Description = "异步调度 magpie / Codex / pi 补装与配置任务";
       # 主服务只做纯异步调度（缺失检查 + --no-block 触发独立单元，秒级返回），
       # 真正下载/配置都在各自后台单元里，互不阻塞；keep-old 避免 sd-switch 干扰。
       X-SwitchMethod = "keep-old";
@@ -1039,6 +910,7 @@ PY
           echo "==> 异步补装 magpie（magpie-install-magpie.service）"
           _sd start --no-block magpie-install-magpie.service || FAIL=1
         fi
+        for _tool in codex pi; do
           if ! _ready "$HOME/.local/bin/$_tool"; then
             echo "==> 异步补装 $_tool（magpie-install-$_tool.service）"
             _sd start --no-block "magpie-install-$_tool.service" || FAIL=1

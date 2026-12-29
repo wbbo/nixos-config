@@ -2,6 +2,7 @@
 
 ## Project Overview
 
+本仓库是个人单主机 **NixOS 26.11 Flakes** 桌面配置：Niri + Noctalia Shell，btrfs 子卷由 disko 声明式管理，家目录用 impermanence 持久化，secrets 用 sops-nix + SSH host key 加密，并集成 Magpie / Codex / pi 等非 Nix 打包的 AI Coding 工具。当前仓库为分发模板：`hostName` / `hostDir` 在 `flake.nix` 定义，本机实际用户与覆盖项在 `hosts/default/local.nix`。
 
 ## Architecture & Data Flow
 
@@ -11,6 +12,7 @@
 - 模块导入顺序敏感：impermanence **必须在 home-manager NixOS 模块之后**；HM 激活钩子（`lib.hm.dag.entryAfter`）决定配置投影时机。
 - 持久化：disko（`hosts/default/disks.nix`）建 `@root` / `@nix` / `@persist` / `@swap` 与嵌套 `@persist/.snapshots`；系统级 `modules/nixos/persist.nix` + 用户级 `modules/home/persist.nix` 显式列出持久化目录（`hideMounts = true`）。额外数据盘不写入 `disks.nix`（安装会把它一起格式化）：`modules/nixos/data-disk.nix` 自动挂载 `LABEL=data*` 到 `/persist/extra/<LABEL>`；`dataDisk.dirs` 将家目录 bind 到数据盘（该目录不再受 snapper 快照保护）。
 - Secrets：`modules/nixos/secrets.nix` 用 SSH host key 解密 `secrets/secrets.yaml` 到 `/run/secrets/*`；消费方包括 `github-netrc`、作者化执行部署、mihomo、magpie S3 等。`secrets/secrets.template.yaml` 是明文模板，`secrets.yaml` 必须保持 sops 密文。
+- 工具安装链：`build.sh` / `magpie-install.service` 只做异步调度（缺失检查 + `--no-block`），`magpie-install-{magpie,codex,pi,...}.service` 将官方安装器或 npm 包装到 `~/.local/bin`（或 `~/.local/share/*`）；HM 激活钩子 `triggerToolInstallers` 在 `reloadSystemd` 之后触发，timer 定期重试。相关工具数据已列入持久化清单。
 
 ## Key Directories
 
@@ -41,6 +43,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 
 ## Code Conventions & Common Patterns
 
+- **Nix**：2 空格缩进；注释与文档用简体中文，复杂逻辑写清「为什么」（含日期与实测证据）。文件名与用途一致（`modules/home/programs/git.nix`、`modules/nixos/networking.nix`）；文件/单元用 kebab-case（`magpie-install-codex.service`），选项用 camelCase（`mainUser`、`dataDisk`、`mihomo-ui`），程序模块为 `modules/home/programs/<tool>.nix`。
 - **参数与选项**：模块参数常写 `{ config, lib, pkgs, ... }`；自定义选项放 `options`，配置放 `config = { ... }`。覆盖优先级：普通字面量 > `lib.mkDefault`；本机覆盖集中在 `local.nix` 用 `lib.mkForce`。
 - **服务/脚本**：`pkgs.writeShellApplication` 优先（配 `runtimeInputs`）；嵌入 Nix 的 `writeShellScript` 无自动 PATH，依赖命令必须写成 Nix store 绝对路径（`${pkgs.*}/bin/...`），注意 `''${VAR}` 转义。脚本遵循 `set -euo pipefail`，可复用 `scripts/common.sh` 的 `info/warn/die`。
 - **激活钩子**：`lib.hm.dag.entryAfter [ "writeBoundary" | "linkGeneration" | "reloadSystemd" ]`；涉及运行时生成文件用幂等 seed + 自愈/原子写（mktemp + rename），不要无条件覆盖或用 `cp` 把 store 文件复制进 `$HOME`（实体文件 clobber 雷区，`build.sh` 有 `preflight_hm_clobber` 预检）。
@@ -68,6 +71,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 
 - **运行时**：NixOS 26.11 + flakes（`nix-command`/`flakes` 已启用），系统 `x86_64-linux`；`nixpkgs`/`home-manager` 锁定 26.11；`noctalia` 刻意不跟随 nixpkgs（独立 pin，避免 quickshell/luau API 不兼容）；`impermanence` 使用自身 nixpkgs/HM 输入。
 - **工具链**：无 nixfmt/lint/formatter 配置（仓库无独立 formatter/lint 配置）；shell 语法用 `bash -n`；补丁放 `patches/` 并经 `overrideAttrs`/overlay 应用。
+- **非 Nix 工具**：Magpie / Codex / pi / rtk / bili / context-mode 由 `magpie-install.service` 补装（异步单元，详见 `doc/ai-coding.md`）到 `~/.local/bin` 等路径；`modules/nixos/services.nix` 提供 nix-ld + GTK3/WebKitGTK 库闭包供 Magpie 预编译二进制运行；Flatpak 管理 WeChat/OBS/Typora/Obsidian。
 - **Magpie 端口**：网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`（key 在 `~/.config/magpie/web.env`）；S3 同步是共享配置权威源，本机只做本地投影收敛。
 - **Git**：`.gitignore` 采用白名单模式（`*` + `!*/` + 扩展名放行），新增文件类型必须显式用 `!` 放行；提交遵循下方 Commit & Pull Request 约定。
 
@@ -83,6 +87,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `.gitignore` 采用白名单模式，新增文件类型需显式用 `!` 放行。
 - 修改 `hosts/default/disks.nix` 会影响分区/swapfile 布局；`resume_offset` 等休眠参数由脚本自动注入与还原。
 - 额外数据盘不写进 `disks.nix`（安装会把它一起格式化）：独立 btrfs 盘 `LABEL=data*` 由 `modules/nixos/data-disk.nix` 自动挂到 `/persist/extra/<LABEL>`，新盘 `mkfs.btrfs -L data2` 即可动态接入；要迁家目录用 `dataDisk.dirs`（该目录不再受 snapper 快照保护）。
+- Magpie / Codex 等非 Nix 打包工具由 `magpie-install.service` 补装，细节见 `doc/ai-coding.md`。
 
 ## Testing & QA
 

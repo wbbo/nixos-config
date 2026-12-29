@@ -13,6 +13,7 @@
 #    在这里 start magpie-install 跑的是旧安装脚本，新加的检测/补装要等下一轮
 #    timer 才生效；
 # 2) switch 窗口内 --user --machine 连接可能整段不可达，实测 30s 轮询超时后
+#    被静默跳过（2026-12-25 的工具检测曾因此漏掉）。
 # - 顺序在 setupSecrets 之后: 否则 secrets 轮换时钩子读到旧值 (同 mihomo.nix 先例)
 # - unit 名用 escapeSystemdPath: HM 对用户名如此命名, 含 '-' 会转义为 \x2d
 #   (手工拼接会 unit not found 被 || 吞掉, 见 greetd.nix 记录的同款坑)

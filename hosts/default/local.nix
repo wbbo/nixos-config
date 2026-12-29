@@ -12,6 +12,7 @@
   # 新增数据盘: mkfs.btrfs -L data2 /dev/sdX1，插入即自动挂到
   # /persist/hot/data2（无需改配置）。
   #
+  # 2026-12-28 热数据迁移: code/.codex 已从 sda 复制到 NVMe 的
   # @persist/hot-data 嵌套子卷（不进入 @persist 的 snapper 快照），
   # 下面的 dataDisk.dirs 仍以 label=data 为键，但 dataDisk.mountRoot 指向
   # /persist/hot，因此实际 bind 源为 NVMe；sda 保留旧副本作为回退。
