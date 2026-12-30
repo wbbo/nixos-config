@@ -41,7 +41,7 @@ token 用在三处（一份凭据、填一次 secrets）：
 
 > **适用**：新机或重装，从空盘安装 NixOS。**要求**：EFI 启动、建议内存 8G+（不足自动创建 zram）；**目标磁盘会被整盘清空**。U 盘启动 NixOS 26.11 Live ISO、联网并打开终端。
 >
-> **架构限制**：当前 `flake.nix` 的 `system` 固定为 `x86_64-linux`。`hardware-configuration.nix` 中的“ARM 自动适配”是历史说明，实际不会自动生成 aarch64 输出；ARM 需要自行增加 `nixosConfigurations` 和硬件配置，`adapt-hardware.sh` 会拒绝非 x86_64 平台。
+> **架构限制**：当前 `flake.nix` 的 `system` 固定为 `x86_64-linux`，`hardware-configuration.nix` 也按本机 x86_64 根盘生成。ARM 需要自行增加 `nixosConfigurations`、硬件配置和 aarch64 输出；`adapt-hardware.sh` 会拒绝非 x86_64 平台。
 >
 > 安装脚本自动完成：disko 分区格式化 → 硬件适配（内核模块/hostPlatform/swapfile）→ token 自动解密 → host key 固化 → `nixos-install`。按下面 6 步走即可。
 >

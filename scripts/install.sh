@@ -34,7 +34,7 @@ case "$MAIN_USER" in
   root|*[!a-z0-9_-]*) die "mainUser 非法: $MAIN_USER (仅允许小写字母/数字/_/-)" ;;
 esac
 
-if ! TEMP=$(getopt -o d:fh --long disk:,force,help,desktop,headless -n "$SCRIPT_NAME" -- "$@"); then
+if ! TEMP=$(getopt -o d:h --long disk:,help,desktop,headless -n "$SCRIPT_NAME" -- "$@"); then
   echo "参数解析错误" >&2; exit 1
 fi
 eval set -- "$TEMP"
@@ -648,8 +648,8 @@ fi
 # ============================================================================
 # 阶段 2.5: git 验证 (防呆: 确认硬件配置已被 git 跟踪)
 # ============================================================================
-# nix path fetcher (--flake /abs/path) 直接读工作区, 不依赖 index; 此处检查
-# 仅作防护: hardware-configuration.nix 必须是 tracked 文件 (仓库模板自带),
+# path fetcher (path:) 直接读工作区, 因此未跟踪的 local.nix 也能参与安装;
+# 此处检查仅作防护: hardware-configuration.nix 必须是 tracked 文件 (仓库模板自带),
 # 若缺失说明适配未生成或仓库不完整。
 if [ ! -d "$SCRIPT_DIR/.git" ]; then
   die "$SCRIPT_DIR/.git 不存在, 无法继续。请从 git clone 重新获取本仓库。"

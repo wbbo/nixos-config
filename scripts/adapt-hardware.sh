@@ -189,7 +189,7 @@ if [ -n "$RESUME_OFFSET" ]; then
   info "resume_offset=${RESUME_OFFSET} 已注入 boot.nix (构建期临时状态, 构建后还原)"
 fi
 
-# ---- 9. (已移除 git add) nix path fetcher 读工作区内容, 与 index 无关; 已跟踪
-# 文件的修改两种 fetcher (path/git+file) 均可见, 无需暂存 ----
+# ---- 9. path fetcher (path:) 直接读工作区，包含未跟踪的 local.nix；
+# git+file flake 只读取 tracked 文件，因此 build/install 使用 path: 引用。----
 
 info "硬件适配完成: hostPlatform=${HOST_PLATFORM:-?}, swapfile=${SWAP_SIZE_G}G, resume_offset=${RESUME_OFFSET:-未探测} (构建期临时状态, 构建后还原)"
