@@ -43,8 +43,8 @@
     users.${config.mainUser} = import ../../modules/home;
   };
 
-  # 供查看/其他模块读取; 实际模块裁剪由 flake 传入的 desktop specialArg 决定。
-  features.desktop.enable = lib.mkDefault desktop;
+  # 桌面模块是否加载由 flake 的 desktop specialArg 决定（见 flake.nix 与
+  # scripts/build.sh 的 --desktop/--headless），这里不再保留同名死选项。
 
   # https://nixos.org/manual/nixos/stable/options#opt-system.stateVersion
   # 保持首次安装时的值，勿随 NixOS 版本升级修改（改了会触发数据迁移/破坏兼容）
