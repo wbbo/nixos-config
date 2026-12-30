@@ -97,10 +97,10 @@ let
       # 幂等 + 去重：mountpoint -q 只回答“挂没挂”，回答不了“挂的是不是同一个目录”，
       # 同源重跑（每次 nixos-rebuild switch 会重启相关 .mount 单元，外加 hotplug path）
       # 就会多叠一层 -> umount 要多次、findmnt 噪声大。改用 stat 的 dev:ino 判同目录。
-      exec 9>/run/lock/extra-dir-binds.lock
+      exec 9>/run/extra-dir-binds.lock
       ${pkgs.util-linux}/bin/flock -n 9 || exit 0
       top() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -1; }
-      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -2 | head -1; }
+      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | ${pkgs.gawk}/bin/awk '{a[NR]=$0} END { if (NR >= 2) print a[NR-1] }'; }
       drop_dup() {
         while [ -n "$(second "$1")" ] && [ "$(top "$1")" = "$(second "$1")" ]; do
           ${pkgs.util-linux}/bin/umount "$1" 2>/dev/null || break
@@ -218,16 +218,20 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${mountScript}";
-        # 挂载完成后再刷新依赖数据盘的 bind：extra-dir-binds（code/.codex）
-        # 与 bottles-data 在开机无盘时已按“跳过”成功并 RemainAfterExit，
-        # 仅挂载不会让它们重新执行 —— 热插拔后必须 restart 才能把额外盘
-        # bind 到 /persist 路径。两个脚本都幂等（已是目标 bind 则跳过），
-        # 无盘/无变化时重跑是空操作。
+        # 挂载完成后再刷新依赖数据盘的 bind：bottles-data 在开机无盘时
+        # 已按“跳过”成功并 RemainAfterExit，仅挂载不会让它重新执行 ——
+        # 热插拔后必须 restart 才能把额外盘 bind 到 /persist 路径。
+        # extra-dir-binds 仅在配置了 dataDisk.dirs 时存在，不存在时跳过。
         ExecStartPost =
           let
             systemctl = "${pkgs.systemd}/bin/systemctl";
           in
-          "${systemctl} try-restart --no-block extra-dir-binds.service bottles-data.service";
+          ''
+            ${systemctl} try-restart --no-block bottles-data.service || true
+            if ${systemctl} cat extra-dir-binds.service >/dev/null 2>&1; then
+              ${systemctl} try-restart --no-block extra-dir-binds.service || true
+            fi
+          '';
       };
     };
 

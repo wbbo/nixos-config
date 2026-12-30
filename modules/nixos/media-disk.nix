@@ -65,10 +65,10 @@ let
       # 幂等 + 去重。（详见文件头“叠挂”说明）
       # mountpoint -q 只回答“挂没挂”，回答不了“挂的是不是同一个目录”，因此同源
       # 重跑（每次 nixos-rebuild switch 都会重启相关的 .mount 单元）就会多叠一层。
-      exec 9>/run/lock/media-dir-binds.lock
+      exec 9>/run/media-dir-binds.lock
       ${pkgs.util-linux}/bin/flock -n 9 || exit 0
       top() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -1; }
-      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -2 | head -1; }
+      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | ${pkgs.gawk}/bin/awk '{a[NR]=$0} END { if (NR >= 2) print a[NR-1] }'; }
       drop_dup() {
         # 只删“完全相同的相邻两层”（device[/root] 字串相等），不同源不动
         while [ -n "$(second "$1")" ] && [ "$(top "$1")" = "$(second "$1")" ]; do
