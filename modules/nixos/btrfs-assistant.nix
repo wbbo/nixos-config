@@ -32,8 +32,10 @@
 #      恢复语义经源码核对 (Btrfs::restoreSubvol): 恢复 @persist 自身时, 程序先
 #      记录直接子代 (.snapshots), rename @persist → @persist_backup_<ts> 后再把
 #      子代从 backup rename 回新 @persist —— .snapshots 快照库连同全部历史快照
-#      自动迁回; 子代 rename 失败时程序会显式报错提示手动迁移 (本布局仅一个
-#      直接子代, 一次 rename 完成, 该分支正常不触发)。
+#      自动迁回; 子代 rename 失败时程序会显式报错提示手动迁移。
+#      注意 (2026-12-30): 现在 @persist 还有 hot-cache 与 var/lib/libvirt 嵌套
+#      子卷，"仅一个直接子代"的前提已不成立；若程序只记录 .snapshots，restore
+#      后这两个目录会留在 backup。执行 restore 前先确认/备份，必要时手工迁回。
 { lib, ... }:
 {
   nixpkgs.overlays = [
