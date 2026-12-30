@@ -26,8 +26,8 @@
     # 系统级模块集合
     ../../modules/nixos
 
-    # 本地定制 (gitignored): hosts/default/local.nix
-    # 每台机器在这里覆盖 hostName / mainUser 等, 不入库 (类似 secrets 的本地化方式)
+    # 本地定制 (已跟踪的模板默认值): hosts/default/local.nix
+    # 每台机器在这里覆盖 hostName / mainUser 等; 发布 fork 时按 README 改掉个人值
   ] ++ lib.optional (builtins.pathExists ./local.nix) ./local.nix;
 
   # Home Manager 集成:复用系统 nixpkgs,用户级包走 user profile

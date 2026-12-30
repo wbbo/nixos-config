@@ -80,7 +80,8 @@
     packages.${system} = {
       # 导出 disko 包: install.sh 用 `nix run .#disko` 做分区 (锁定版本, 避免拉 master 触发 403)
       disko = inputs.disko.packages.${system}.disko;
-      # disko-install: 新版安装引擎 (format + nixos-install; 用于 >=8G 内存环境)
+      # disko-install: 新版安装引擎 (format + nixos-install; 要求 >=32G 内存
+      # 且 Live 可写 store >=24G, 否则用 classic)
       disko-install = inputs.disko.packages.${system}.disko-install;
     };
 
