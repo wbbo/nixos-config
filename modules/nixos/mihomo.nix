@@ -97,11 +97,20 @@ in {
       # secret 缺失 (分发模板) → 空数组, 由下方占位兜底; sub("\\r$") 兼容 CRLF 行尾
       SUB_JSON="$(cat /run/secrets/mihomo-subscription-url 2>/dev/null \
         | ${pkgs.jq}/bin/jq -R -s 'split("\n") | map(sub("\\r$"; "") | select(length > 0))')"
+      # 只接受真实 http(s) 订阅；模板占位值不启动 mihomo。
+      SUB_JSON="$(printf '%s' "$SUB_JSON" | ${pkgs.jq}/bin/jq '[.[] | select(test("^https?://") and (test("YOUR-PROVIDER|REPLACE_ME") | not))]')"
+      MIHOMO_ENABLED=0
+      if [ "$(printf '%s' "$SUB_JSON" | ${pkgs.jq}/bin/jq 'length')" -gt 0 ]; then
+        MIHOMO_ENABLED=1
+        ${pkgs.coreutils}/bin/touch /run/mihomo/enabled
+      else
+        ${pkgs.coreutils}/bin/rm -f /run/mihomo/enabled
+        echo "mihomo-subscription-url 缺失/为空/占位, 跳过 mihomo 启动" >&2
+      fi
       # 按列表顺序生成 provider1/provider2/... 段 (flow style 与 rule-providers 一致)
       PROVIDERS="$(printf '%s' "$SUB_JSON" | ${pkgs.jq}/bin/jq -r 'to_entries | map("  provider\(.key + 1): {url: \(.value | @json), type: http, interval: 14400}") | join("\n")')"
-      # 空列表兜底占位, 避免生成空的 proxy-providers 段
+      # 空列表仍生成占位段避免模板空段；无 enabled marker 时服务不会启动
       if [ -z "$PROVIDERS" ]; then
-        echo "mihomo-subscription-url 为空或缺失, 使用占位订阅" >&2
         PROVIDERS='  provider1: {url: "https://YOUR-PROVIDER/SUBSCRIBE?token=REPLACE_ME", type: http, interval: 14400}'
       fi
       # 本地规则集由 Nix 侧 ruleProviders 清单生成 (模板 $RULE_PROVIDERS 占位)
@@ -115,11 +124,17 @@ in {
       # 策略路由, 窗口内直连流量被墙, 误伤同窗口的下载类激活钩子 (magpie/nvm)
       # prev 同放 /run: 开机首次生成时 prev 不存在 → try-restart, 但 mihomo 未启动
       # (try-restart 对未运行服务是 no-op), 无副作用
-      if [ -x /run/current-system/sw/bin/systemctl ]; then
-        MIHOMO_CONFIG_PREV=/run/mihomo/config.yaml.prev
-        if ! ${pkgs.diffutils}/bin/cmp -s /run/mihomo/config.yaml "$MIHOMO_CONFIG_PREV" 2>/dev/null; then
-          ${pkgs.coreutils}/bin/cp /run/mihomo/config.yaml "$MIHOMO_CONFIG_PREV"
-          /run/current-system/sw/bin/systemctl try-restart mihomo
+      if [ "$MIHOMO_ENABLED" = 1 ]; then
+        if [ -x /run/current-system/sw/bin/systemctl ]; then
+          MIHOMO_CONFIG_PREV=/run/mihomo/config.yaml.prev
+          if ! ${pkgs.diffutils}/bin/cmp -s /run/mihomo/config.yaml "$MIHOMO_CONFIG_PREV" 2>/dev/null; then
+            ${pkgs.coreutils}/bin/cp /run/mihomo/config.yaml "$MIHOMO_CONFIG_PREV"
+            /run/current-system/sw/bin/systemctl try-restart mihomo
+          fi
+        fi
+      else
+        if [ -x /run/current-system/sw/bin/systemctl ]; then
+          /run/current-system/sw/bin/systemctl stop mihomo 2>/dev/null || true
         fi
       fi
     '';
@@ -166,6 +181,9 @@ in {
     # 必须在 mihomo.template.yaml 用 DOMAIN-SUFFIX / IP-CIDR 表达 (已如此处理,
     # 见该文件 Steam/Valve 段; 不要把注释写成"进程识别已恢复")。
     # 这几项配置保留: 无害, 进程识别若将来恢复即可直接受益。
+    # 无订阅时不启动服务；activation 生成 marker, 首启/rebuild 都生效。
+    systemd.services.mihomo.unitConfig.ConditionPathExists = "/run/mihomo/enabled";
+
     systemd.services.mihomo.serviceConfig = {
       AmbientCapabilities = lib.mkForce "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_PTRACE";
       CapabilityBoundingSet = lib.mkForce "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_PTRACE";
