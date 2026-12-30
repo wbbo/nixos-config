@@ -7,7 +7,7 @@
     enable = !desktop;
     config = {
       font-name = "Maple Mono NF CN";
-      font-size = 16;
+      font-size = 18;
       hwaccel = false;
     };
     extraOptions = "--term xterm-256color";
