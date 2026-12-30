@@ -129,6 +129,15 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # media-disk 独占 label=data；data-disk 的默认 labelPattern 也匹配 data，
+    # 两者同时启用会争抢同一块盘。local.nix 已把 data-disk 收窄到 data1..N，
+    # 这里再加断言，避免后续配置回退时静默双挂载。
+    assertions = lib.optional (config.dataDisk.enable
+      && builtins.match config.dataDisk.labelPattern cfg.label != null) {
+      assertion = false;
+      message = "mediaDisk.label=${cfg.label} 与 dataDisk.labelPattern=${config.dataDisk.labelPattern} 冲突；请把 dataDisk.labelPattern 收窄到 data1..N";
+    };
+
     systemd.services.media-disk = {
       description = "挂载媒体数据盘到 ${cfg.mountRoot}/${cfg.label}";
       wantedBy = [ "local-fs.target" ];
