@@ -18,12 +18,12 @@
     TIMELINE_CREATE = true;
     TIMELINE_CLEANUP = true;
 
-    # 保留策略: code/.codex 已并入 @persist, 构建产物仍会产生持续差异;
-    # 缩短时间线保留, 避免快照随构建缓存无限累积 (2026-12-30)。
-    TIMELINE_LIMIT_HOURLY = 4;
-    TIMELINE_LIMIT_DAILY = 3;
-    TIMELINE_LIMIT_WEEKLY = 2;
-    TIMELINE_LIMIT_MONTHLY = 2;
+    # 保留策略: code/.codex 已并入 @persist。采用 6/7/4/3 的均衡保留；
+    # 若构建产物（build/out 等）导致快照增长过快，再回退到 4/3/2/2。
+    TIMELINE_LIMIT_HOURLY = 6;
+    TIMELINE_LIMIT_DAILY = 7;
+    TIMELINE_LIMIT_WEEKLY = 4;
+    TIMELINE_LIMIT_MONTHLY = 3;
     TIMELINE_LIMIT_YEARLY = 0;
   };
 }
