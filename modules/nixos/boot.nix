@@ -14,7 +14,7 @@ let
   #   判定返回 "na", systemctl hibernate 被 logind 拒绝。内核直通不受影响
   #   (resume 只认 cmdline 的 resume=/resume_offset=)。唤醒恢复与
   #   systemd-sleep 钩子脱钩: 网络等由 NetworkManager 自恢复, 可接受。
-  # 用法: sudo hibernate-now (sudoers 已放行 mainUser 免密)。
+  # 用法: sudo hibernate-now (仅无参数命令由 sudoers 放行，供 Noctalia 会话菜单无法输入密码时调用)。
   hibernateNow = pkgs.writeShellApplication {
     name = "hibernate-now";
     runtimeInputs = [ pkgs.btrfs-progs pkgs.coreutils pkgs.gawk pkgs.util-linux pkgs.niri ];
@@ -120,19 +120,20 @@ in
     memoryPercent = 50;
   };
 
-  ### hibernate-now: 免密 sudo (mainUser 触发内核直通休眠)
+  ### hibernate-now: 免密 sudo (仅无参数命令，供 Noctalia 会话菜单无 TTY 触发)
   # systemd 260 休眠栈不可用 (见 hibernateNow 注释), 脚本需 root (挂载 btrfs
-  # + 写 /sys/power/*)。仅放行本脚本, 不动其他 sudo 权限。
+  # + 写 /sys/power/*)。仅放行本脚本，不动其他 sudo 权限。
   # 注意: ① sudo 匹配命令时不解析 symlink, 用户敲 `sudo hibernate-now` 落到
   # /run/current-system/sw/bin 的软链, 规则必须写该稳定路径 (store 路径条目
-  # 不生效, 已实测); ② sw/bin 由 root 独占写入, 无提权风险。
+  # 不生效, 已实测); ② 命令参数显式写 ""，只允许无参数调用，避免把任意参数
+  # 传给脚本；③ sw/bin 由 root 独占写入，无提权风险。
   environment.systemPackages = [ hibernateNow ];
   security.sudo.extraRules = [
     {
       users = [ config.mainUser ];
       commands = [
         {
-          command = "/run/current-system/sw/bin/hibernate-now";
+          command = "/run/current-system/sw/bin/hibernate-now \"\"";
           options = [ "NOPASSWD" ];
         }
       ];

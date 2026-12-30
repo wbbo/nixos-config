@@ -1,4 +1,4 @@
-# ssh-temp-password —— SSH 临时开放密码登录的动态开关 (sudo 免密)
+# ssh-temp-password —— SSH 临时开放密码登录的动态开关 (sudo 需密码)
 #
 # 配套: services.nix 的全局 key-only (PasswordAuthentication no) +
 # extraConfig 的 Match Group temp-ssh-password (组内放行密码)。
@@ -60,18 +60,6 @@ let
 in
 {
   environment.systemPackages = [ sshTempPassword ];
-
-  security.sudo.extraRules = [
-    {
-      users = [ config.mainUser ];
-      commands = [
-        {
-          # sudo 不解析 symlink, 用户实际执行 /run/current-system/sw/bin/...;
-          # 写 store 路径会导致规则不命中, 每次都要求密码 (2026-12-30 实测)。
-          command = "/run/current-system/sw/bin/ssh-temp-password";
-          options = [ "NOPASSWD" ];
-        }
-      ];
-    }
-  ];
+  # 不配置 NOPASSWD：主用户在 wheel 中，sudo ssh-temp-password 会要求密码。
+  # 允许无密码切换 SSH 密码登录会把 key-only 边界降级为任意本地进程可触发。
 }

@@ -296,7 +296,7 @@ in {
     # reboot/shutdown), 故逐项声明并在中间插入"休眠"。
     # 休眠无内置动作, 用 command 类型: 先锁屏再休眠 (与 lock_and_suspend
     # 语义一致, 恢复后需密码; sleep 2 等锁屏就绪)。sudo hibernate-now
-    # (sudoers 已放行 mainUser 免密) 直写内核 S4 绕过 systemd 260 休眠栈
+    # (sudoers 仅对无参数命令 NOPASSWD) 直写内核 S4 绕过 systemd 260 休眠栈
     # (详见 boot.nix), 锁屏后点按即休眠、无交互弹窗。
     # ============================================================
     [shell.session]

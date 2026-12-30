@@ -1,4 +1,4 @@
-# proxy-lan —— mihomo LAN 共享代理的动态开关 (sudo 免密)
+# proxy-lan —— mihomo LAN 共享代理的动态开关 (sudo 需密码)
 #
 # 分工: mihomo 模板 allow-lan: true 把 7890 绑到所有接口 ("监听"交给应用);
 # 访问控制交给防火墙 —— networking.firewall 默认拒绝入站且 **不放行** 7890,
@@ -105,18 +105,6 @@ let
 in
 {
   environment.systemPackages = [ proxyLan ];
-
-  security.sudo.extraRules = [
-    {
-      users = [ config.mainUser ];
-      commands = [
-        {
-          # sudo 不解析 symlink, 用户实际执行 /run/current-system/sw/bin/...;
-          # 写 store 路径会导致规则不命中 (2026-12-30 实测)。
-          command = "/run/current-system/sw/bin/proxy-lan";
-          options = [ "NOPASSWD" ];
-        }
-      ];
-    }
-  ];
+  # 不配置 NOPASSWD：主用户属于 wheel，sudo proxy-lan 会正常要求输入密码。
+  # 防火墙规则属于安全边界，不能由无密码的任意本地进程静默修改。
 }
