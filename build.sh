@@ -3,8 +3,8 @@
 # 用法: ./build.sh [-d /dev/xxx] [nixos-rebuild 额外参数...]
 # - 检测到 Live CD 环境自动转入 install.sh (需 -d 指定磁盘), 装完重启后
 #   同一命令自动转为日常重建 —— 分发接收者只需记一个入口。
-# - 已装系统: 每次 switch 前自动硬件适配 (模块/hostPlatform/swapfile 大小/
-#   resume_offset, 写入工作区, 构建后还原), 换硬件/加内存后直接 build 即适配。
+# - 已装系统: 每次 switch 前自动适配 swapfile 大小 / resume_offset;
+#   hardware-configuration.nix 使用安装时生成的静态配置, 不再每次检测硬件。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -25,7 +25,7 @@ help() {
 
 环境感知:
   Live CD (根为 tmpfs)    → 自动转入 install.sh 全新安装
-  已装系统 (磁盘根)        → 硬件适配 + nixos-rebuild switch (日常更新)
+  已装系统 (磁盘根)        → swap/resume 适配 + nixos-rebuild switch (日常更新)
 
 选项:
   -d, --disk <设备>       目标磁盘设备 (仅 Live 安装模式, 必需)
@@ -140,8 +140,8 @@ if [ -f "$SWAP_FILE" ]; then
   fi
 fi
 
-# 构建期适配: 把本机硬件值 (hostPlatform / swapfile 大小 / resume_offset)
-# 写进 hardware-configuration.nix / disks.nix / boot.nix。
+# 构建期适配: 把本机 swapfile 大小 / resume_offset 写入工作区 (构建后还原)。
+# hardware-configuration.nix 是安装时生成的静态文件, build 不再重新检测硬件。
 # 用 trap 兜底还原 —— switch 失败 / Ctrl-C / 任何 set -e 退出路径都会还原。
 # 没有它时, 构建中途失败会把本机专属值留在工作区, 一旦顺手 commit 就进了
 # 分发模板 (2026-09-14 实际发生过: HM 激活失败, 三个文件残留在适配状态,

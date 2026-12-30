@@ -444,14 +444,11 @@ DISKO_CFG="$SCRIPT_DIR/hosts/${HOST_DIR}/disks.nix"
 if ! grep -q 'DISK_DEVICE_PLACEHOLDER' "$DISKO_CFG"; then
   die "disks.nix 缺少 DISK_DEVICE_PLACEHOLDER 占位符, 请检查配置"
 fi
-# swapfile 大小与硬件配置: 调用适配脚本 (检测当前机 → 重写 disks.nix swapfile
-# size + 生成 hardware-configuration.nix, 写入工作区构建后还原)。必须在 disko 之前:
-# disko 分区时即读取 disks.nix 的 swapfile 大小。adapt 检测基于当前运行系统
-# (Live CD 跑在目标机硬件上), 不依赖 /mnt 挂载状态。
+# 安装阶段需要生成目标硬件配置; 日常 build 只做 swap/resume 适配。
 # ADAPT_SKIP_RESUME=1: 跳过 resume_offset 探测 —— disko 前新盘未格式化 (root
 # 也探不到), 重装同机时旧盘 label 的值是即将失效的 stale 值; 真实值由下方
 # disko 之后对 /mnt/swap/swapfile 补探注入。
-ADAPT_SKIP_RESUME=1 bash "$SCRIPT_DIR/scripts/adapt-hardware.sh" || die "硬件适配失败"
+ADAPT_GENERATE_HARDWARE=1 ADAPT_SKIP_RESUME=1 bash "$SCRIPT_DIR/scripts/adapt-hardware.sh" || die "硬件适配失败"
 
 # tmpfs 完整性自愈: 低内存 Live CD 实测文件内容会被静默清零 (shmem 页随 swap
 # 重建丢失), 三个适配相关文件任一为空则从 git 恢复 (boot.nix 恢复占位版,

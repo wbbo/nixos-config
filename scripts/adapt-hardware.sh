@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 硬件适配脚本: 检测当前硬件 → 更新仓库配置
-#   - hosts/<hostDir>/hardware-configuration.nix (模块/hostPlatform)
-#   - hosts/<hostDir>/disks.nix (swapfile 大小, 休眠要求 swap ≥ RAM)
+# 硬件适配脚本: 安装阶段生成硬件配置, 日常构建只适配 swap/resume
+#   - 安装 (ADAPT_GENERATE_HARDWARE=1): 生成 hosts/<hostDir>/hardware-configuration.nix
+#   - 日常 build: hardware-configuration.nix 保持静态, 只写 disks.nix swap 大小
+#   - build/install: 注入 boot.nix resume_offset (构建后还原)
 # 每次 nixos-rebuild 前运行 (build.sh 自动调用); install.sh 安装时同样调用。
 # 适配写入工作区, nix path fetcher (--flake /path) 直接读取 (构建后由调用方
 # install.sh/build.sh 的 restore_adapt 还原)。
@@ -45,7 +46,11 @@ HOST_PLATFORM="$(nix-instantiate --eval --raw --expr 'builtins.currentSystem' 2>
 MEM_MB=$(grep MemTotal /proc/meminfo | awk '{print int($2/1024)}' 2>/dev/null || echo 4096)
 SWAP_SIZE_G=$(( (MEM_MB + 1023) / 1024 ))   # 上取整, 保证 swap ≥ RAM
 
-# ---- 3. 硬件模块提取 (nixos-generate-config, 输出到临时目录) ----
+DISKO_CFG="hosts/${HOST_DIR}/disks.nix"
+GENERATE_HARDWARE="${ADAPT_GENERATE_HARDWARE:-0}"
+
+# ---- 3. 硬件模块提取 (仅安装阶段; 日常 build 使用已提交的静态配置) ----
+if [ "$GENERATE_HARDWARE" = 1 ]; then
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 nixos-generate-config --root "$TMP_ROOT" 2>/dev/null || true
@@ -101,7 +106,6 @@ fi
 
 # ---- 4. 文件系统列表 (从 disks.nix 提取, 写入 supportedFilesystems) ----
 # 仅收已知文件系统 (防 `type = {` 内联风格误取), 允许尾分号
-DISKO_CFG="hosts/${HOST_DIR}/disks.nix"
 DISKO_FS="$(awk '/format =[[:space:]]*"(btrfs|ext4|xfs|f2fs|vfat|ntfs|zfs|tmpfs|exfat)"|type =[[:space:]]*"(btrfs|ext4|xfs|f2fs|vfat|ntfs|zfs|tmpfs|exfat)"/ { for (i=1; i<=NF; i++) if ($i ~ /^"(btrfs|ext4|xfs|f2fs|vfat|ntfs|zfs|tmpfs|exfat)"[;[:space:]]*$/) { gsub(/[;]/, "", $i); printf "%s\n", $i } }' "$DISKO_CFG" | sort -u | tr '\n' ' ')"
 
 # ---- 5. 写 hardware-configuration.nix ----
@@ -120,6 +124,9 @@ ${KERNEL_MODS}
   nixpkgs.hostPlatform = lib.mkDefault "${HOST_PLATFORM}";
 }
 HWEOF
+else
+  info "使用仓库中的静态 hardware-configuration.nix (仅 install.sh 生成硬件配置)"
+fi
 
 # ---- 6. 重写 disks.nix swapfile 大小 (与 hardware-configuration.nix 同理: 每次适配覆盖) ----
 # sed_replace: 临时文件中转写回, 防"读目标/截断目标"竞态 (见 common.sh 注释)

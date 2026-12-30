@@ -139,7 +139,7 @@ ls ~/code/nixos-config/     # 期望仓库已自动就位（install.sh 复制）
 
 ### 日常使用（装好后）
 
-> **90% 的操作就是一条命令**：改完任何配置后 `./build.sh`（自动硬件适配 + 应用变更）。
+> **90% 的操作就是一条命令**：改完任何配置后 `./build.sh`（swap/resume 自动适配 + 应用变更；hardware-configuration.nix 使用安装时生成的静态配置）。
 
 **仓库**：install.sh 已自动就位 `~/code/nixos-config`（含 `.git`，可直接 pull/rebuild）；缺失时才 `git clone https://github.com/<你的GitHub用户名>/nixos-config.git ~/code/nixos-config`。
 
@@ -147,11 +147,11 @@ ls ~/code/nixos-config/     # 期望仓库已自动就位（install.sh 复制）
 |------|------|
 | 改 `.nix` / `local.nix` | `./build.sh` |
 | 升级依赖（noctalia/nixpkgs 等） | `nix flake update` → `./build.sh` |
-| 加了内存 / 换了硬件 | 直接 `./build.sh`（自动硬件适配） |
+| 加了内存 / 换了硬件 | 加内存直接 `./build.sh`（swap/resume 自动适配）；换主板/网卡等需重新运行安装阶段生成 `hardware-configuration.nix`，或手工更新 |
 | 改密码 / 换 GitHub token | 编辑 secrets（见下）→ `./build.sh` |
 | 清理旧系统版本 | `sudo nix-collect-garbage -d/--delete-old` |
 
-> ✅ `./build.sh` 结尾输出 `硬件适配文件已还原` 即成功（适配是构建期临时状态，完成后自动还原，仓库保持干净）。不需要单独 `home-manager switch`。
+> ✅ `./build.sh` 结尾输出 `硬件适配文件已还原` 即成功（swap/resume 适配是构建期临时状态，完成后自动还原，仓库保持干净）。不需要单独 `home-manager switch`。
 
 **编辑 secrets**：
 
@@ -223,7 +223,7 @@ nixos-config/
 ├── flake.nix                       # Flakes 入口（输出名固定 nixos，实际主机名/用户名在 local.nix）
 ├── scripts/
 │   ├── install.sh                  # 全新安装脚本 (disko + nixos-install, 固化 host key)
-│   └── adapt-hardware.sh           # 硬件适配：检测→重写硬件配置+swapfile+resume_offset（构建后还原）
+│   └── adapt-hardware.sh           # 安装时生成硬件配置；日常只适配 swap/resume（构建后还原）
 ├── build.sh                        # 统一入口：Live CD→install.sh，已装→适配+switch
 ├── .sops.yaml                      # sops 规则 (host key 派生的 age 公钥)
 ├── hosts/default/
