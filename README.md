@@ -112,10 +112,16 @@ cat hosts/default/local.nix
 **第 5 步 · 安装（约 10–30 分钟）**
 
 ```bash
-sudo ./scripts/install.sh -d /dev/sda   # -d 换成目标磁盘，如 /dev/sdb
+sudo ./scripts/install.sh -d /dev/sda   # -d 换成目标磁盘，如 /dev/sdb；默认 headless
 ```
 
 安装开始前会显示磁盘型号/序列号，并要求完整输入设备路径或 `YES` 确认；回车不再默认放行。`-f` 仅用于明确的人工无人值守场景，不建议在 README 流程中使用。第 3 步填的 `github-token` 会自动解密用于安装期拉取，**无需手动传参**；仅当 token 为占位或想换号试网络时：`sudo env GITHUB_TOKEN=ghp_xxx ./scripts/install.sh -d /dev/sda`。硬件适配全自动。
+
+默认安装 headless（无桌面）；需要首次安装即带桌面：
+
+```bash
+sudo ./scripts/install.sh -d /dev/sda --desktop
+```
 
 > 默认 `INSTALL_ENGINE=auto`：Live 环境内存 <32G、CPU <4 核或可写 store <24G 时自动使用 classic；满足资源时使用 disko-install。当前 16G 机器会自动落到 classic。
 >
@@ -123,28 +129,29 @@ sudo ./scripts/install.sh -d /dev/sda   # -d 换成目标磁盘，如 /dev/sdb
 >
 > 不要在不了解资源影响时强制 `INSTALL_ENGINE=disko`；它会在 Live tmpfs store 中构建约 20G 系统闭包。
 
-### 两阶段安装：先无桌面，再有桌面
+### 两阶段安装：默认无桌面，有桌面加参数
 
-首装可先装最小系统（无 Niri/greetd/桌面软件包），降低下载和构建量：
+headless 使用 `nixosConfigurations.nixos-headless`（约 10.6G 闭包）；桌面配置 `nixosConfigurations.nixos` 约 20.3G。安装脚本会把 profile 写入目标仓库的 `.install-profile`，重启后 `./build.sh` 默认沿用 headless。
 
-```bash
-sudo INSTALL_PROFILE=headless ./scripts/install.sh -d /dev/sda
-```
-
-headless 使用 `nixosConfigurations.nixos-headless`（约 10.6G 闭包）；当前桌面配置约 20.3G。重启后可继续用 headless：
-
-```bash
-sudo nixos-rebuild switch --flake .#nixos-headless
-```
-
-准备启用桌面时：
+需要启用桌面时：
 
 ```bash
 cd ~/code/nixos-config
-./build.sh
+./build.sh --desktop
 ```
 
-`./build.sh` 默认切换到 `nixosConfigurations.nixos`，加载 Niri/Noctalia/greetd 和桌面软件包。`INSTALL_PROFILE` 只影响首次安装，之后由选择的 flake 配置决定。
+之后如果想切回 headless：
+
+```bash
+./build.sh --headless
+```
+
+也可以直接使用 flake 配置：
+
+```bash
+sudo nixos-rebuild switch --flake .#nixos-headless
+sudo nixos-rebuild switch --flake .#nixos
+```
 
 > 安装脚本会在清盘前预检 `mainUser` 和完整 `secrets.yaml`；host key 不匹配或关键字段未填写会直接中止，不会先清盘再失败。
 

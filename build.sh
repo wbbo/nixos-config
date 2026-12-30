@@ -23,12 +23,18 @@ help() {
   # 已装系统日常重建 (额外参数原样透传 nixos-rebuild)
   ${0##*/} [nixos-rebuild 额外参数...]
 
+  安装/切换 profile:
+  ${0##*/} --headless       保持无桌面
+  ${0##*/} --desktop        安装/切换到桌面
+
 环境感知:
   Live CD (根为 tmpfs)    → 自动转入 install.sh 全新安装
   已装系统 (磁盘根)        → swap/resume 适配 + nixos-rebuild switch (日常更新)
 
 选项:
   -d, --disk <设备>       目标磁盘设备 (仅 Live 安装模式, 必需)
+  --desktop                安装/切换到桌面配置
+  --headless               保持/切换到无桌面配置
   -h, --help               显示本帮助
 
 说明: 全盘确认必须人工参与 ([Y/n] 交互, 无静默跳过开关);
@@ -52,6 +58,23 @@ if [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = "tmpfs" ] || [ -d /nix/.ro-
   info "检测到 Live CD 环境, 转入全新安装流程 (install.sh)"
   exec "$SCRIPT_DIR/scripts/install.sh" "$@"
 fi
+
+# ---- 已装系统: 读取安装 profile, 解析 build 参数 ----
+PROFILE_FILE="$SCRIPT_DIR/.install-profile"
+INSTALL_PROFILE="$(cat "$PROFILE_FILE" 2>/dev/null || echo desktop)"
+REBUILD_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --desktop) INSTALL_PROFILE=desktop ;;
+    --headless) INSTALL_PROFILE=headless ;;
+    *) REBUILD_ARGS+=("$arg") ;;
+  esac
+done
+case "$INSTALL_PROFILE" in
+  desktop) CONFIG_NAME="$(host_name)" ;;
+  headless) CONFIG_NAME="$(host_name)-headless" ;;
+  *) die "无效 profile: $INSTALL_PROFILE (须为 desktop/headless)" ;;
+esac
 
 # 预热 sudo 缓存: adapt-hardware.sh 的 resume_offset 探测需 root 挂载 @swap,
 # 提前在此输入密码 (build 本就要密码), 探测走 sudo -n 免密; 无 tty 时
@@ -231,6 +254,11 @@ preflight_hm_clobber
 bash scripts/adapt-hardware.sh
 
 HOST_NAME="$(host_name)"
+CONFIG_NAME="$HOST_NAME"
+[ "$INSTALL_PROFILE" = headless ] && CONFIG_NAME="${HOST_NAME}-headless"
 
 # 构建用适配后的工作区文件; 退出时由上方 trap 还原 (系统已固化)
-sudo nixos-rebuild switch --flake ".#${HOST_NAME}" "$@"
+sudo nixos-rebuild switch --flake ".#${CONFIG_NAME}" "${REBUILD_ARGS[@]}"
+
+# 只有切换成功才更新 profile; 失败保留原 profile
+printf '%s\n' "$INSTALL_PROFILE" > "$PROFILE_FILE"
