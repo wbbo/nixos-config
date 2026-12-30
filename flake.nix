@@ -67,8 +67,12 @@
     # 目标系统架构 (packages / nixosConfigurations 复用)
     system = "x86_64-linux";
   in {
-    # 导出 disko 包: install.sh 用 `nix run .#disko` 做分区 (锁定版本, 避免拉 master 触发 403)
-    packages.${system}.disko = inputs.disko.packages.${system}.disko;
+    packages.${system} = {
+      # 导出 disko 包: install.sh 用 `nix run .#disko` 做分区 (锁定版本, 避免拉 master 触发 403)
+      disko = inputs.disko.packages.${system}.disko;
+      # disko-install: 新版安装引擎 (format + nixos-install; 用于 >=8G 内存环境)
+      disko-install = inputs.disko.packages.${system}.disko-install;
+    };
 
     nixosConfigurations.${hostName} = nixpkgs.lib.nixosSystem {
       system = system;

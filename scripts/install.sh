@@ -13,6 +13,9 @@ SCRIPT_NAME="$(basename "$0")"
 
 DISK=""
 FORCE=0   # -f/--force: 跳过磁盘确认 (README 记载的无人值守入口)
+# classic: 现有低内存安装器; disko: disko-install (>=8G 推荐)
+INSTALL_ENGINE="${INSTALL_ENGINE:-classic}"
+case "$INSTALL_ENGINE" in classic|disko) ;; *) echo "INSTALL_ENGINE 须为 classic 或 disko" >&2; exit 1 ;; esac
 
 # 主机名/主机目录自动从 flake.nix 读取 (networking.hostName 可在 local.nix 覆盖;
 # 解析逻辑见 scripts/common.sh 的 host_name/host_dir)
@@ -461,6 +464,51 @@ for f in "$DISKO_CFG" "hosts/${HOST_DIR}/hardware-configuration.nix" modules/nix
     info "$f 已从 git 恢复"
   fi
 done
+# ============================================================================
+# 新版引擎: disko-install (>=8G 内存)
+# ============================================================================
+if [ "$INSTALL_ENGINE" = disko ]; then
+  [ "$MEM_MB" -ge 8192 ] || die "INSTALL_ENGINE=disko 需要 >=8G 内存 (当前 ${MEM_MB}M); 低内存请用 classic"
+  [ "$FORCE" = 1 ] || warn "disko-install 将使用上方已确认的磁盘 $REAL_DISK"
+  info "使用 disko-install: 分区 + nixos-install (忽略 resume_offset 精确注入)"
+
+  # 释放残留挂载, 避免 disko-install 的 /mnt 被占用
+  umount -R /mnt 2>/dev/null || true
+
+  DISKO_INSTALL_ARGS=(
+    --mode format
+    --flake "$SCRIPT_DIR#${HOST_NAME}"
+    --disk main "$REAL_DISK"
+    --mount-point /mnt
+    --extra-files "$SCRIPT_DIR" "/persist/home/${MAIN_USER}/code/nixos-config"
+  )
+  # host key 在 nixos-install activation 前复制到目标系统
+  for f in /etc/ssh/ssh_host_ed25519_key \
+           /etc/ssh/ssh_host_ed25519_key.pub \
+           /etc/ssh/ssh_host_rsa_key \
+           /etc/ssh/ssh_host_rsa_key.pub; do
+    if [ -f "$f" ]; then
+      DISKO_INSTALL_ARGS+=(--extra-files "$f" "$f")
+    fi
+  done
+  if [ -d /sys/firmware/efi ]; then
+    DISKO_INSTALL_ARGS+=(--write-efi-boot-entries)
+  fi
+
+  if ! nix --extra-experimental-features "nix-command flakes" \
+      run "$SCRIPT_DIR#disko-install" -- "${DISKO_INSTALL_ARGS[@]}"; then
+    restore_adapt
+    die "disko-install 失败; 未完成安装, 请检查上方错误"
+  fi
+
+  # disko-install 不注入当前 swapfile 的 resume_offset; 首启后 build.sh 自动修正
+  warn "disko-install 不精确注入 resume_offset; 首次启动后执行 ./build.sh 修正休眠偏移"
+  restore_adapt
+  info "安装完成 (disko-install); 目标仓库已包含生成的 hardware-configuration.nix"
+  echo "下一步: reboot"
+  exit 0
+fi
+
 # 在临时副本中替换设备占位符, 确保原文件不受影响 (swapfile size 已由 adapt 写回原文件)
 DISKO_TMP="$(mktemp -t disko.XXXXXX.nix)"
 trap 'rm -f "$DISKO_TMP"' EXIT   # die/Ctrl-C 中断不把临时 .nix 留在 tmpfs /tmp
