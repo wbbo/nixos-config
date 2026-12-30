@@ -112,10 +112,12 @@ cat hosts/default/local.nix
 **第 5 步 · 安装（约 10–30 分钟）**
 
 ```bash
-sudo ./scripts/install.sh -d /dev/sda -f   # -d 换成目标磁盘，如 /dev/sdb
+sudo ./scripts/install.sh -d /dev/sda   # -d 换成目标磁盘，如 /dev/sdb
 ```
 
-`-f` 跳过磁盘确认（去掉则需手动输入 `yes`）。第 3 步填的 `github-token` 会自动解密用于安装期拉取，**无需手动传参**；仅当 token 为占位或想换号试网络时：`sudo env GITHUB_TOKEN=ghp_xxx ./scripts/install.sh -d /dev/sda -f`。硬件适配全自动。
+安装开始前会显示磁盘型号/序列号，并要求完整输入设备路径或 `YES` 确认；回车不再默认放行。`-f` 仅用于明确的人工无人值守场景，不建议在 README 流程中使用。第 3 步填的 `github-token` 会自动解密用于安装期拉取，**无需手动传参**；仅当 token 为占位或想换号试网络时：`sudo env GITHUB_TOKEN=ghp_xxx ./scripts/install.sh -d /dev/sda`。硬件适配全自动。
+
+> 安装脚本会在清盘前预检 `mainUser` 和完整 `secrets.yaml`；host key 不匹配或关键字段未填写会直接中止，不会先清盘再失败。
 
 > ✅ 末尾输出 `安装完成!` + `SSH host key 已固化到目标系统` 即成功。
 

@@ -89,11 +89,30 @@ adapt_backup_dir() {
 
 # 在 adapt-hardware.sh 改写三个文件之前调用: 快照原样内容到 .git/adapt-orig。
 # 用 .ready 标记快照完整（否则无法区分「没备份过」和「适配前文件不存在」）。
+# 若发现上次适配留下的 .ready，说明上次在 restore 前被 SIGKILL/断电中断：
+# 先把旧快照还原，绝不能把已适配文件当成原始文件重新备份。
+# 删除 .git/adapt-orig: root 跑过 build/install 后目录可能属 root,
+# 普通用户后续构建需要 sudo 兜底；build.sh 已提前 sudo -v 预热。
+remove_adapt_tree() {
+  local path="$1"
+  rm -rf "$path" 2>/dev/null && return 0
+  sudo -n rm -rf "$path" 2>/dev/null && return 0
+  return 1
+}
+
 adapt_backup() {
-  local dir f b
+  local dir f b owner
   dir="$(host_dir)"
   b="$(adapt_backup_dir)"
-  rm -rf "$b"
+  if [ -f "$b/.ready" ]; then
+    warn "检测到上次适配未正常还原, 先恢复旧备份再重新适配"
+    restore_adapt
+    if [ -f "$b/.ready" ]; then
+      die "上次适配备份还原失败 ($b/.ready 仍存在), 请人工检查后再构建"
+    fi
+  fi
+  remove_adapt_tree "$b" \
+    || die "无法清理适配备份目录 $b (权限异常), 请人工检查"
   mkdir -p "$b"
   for f in "hosts/${dir}/hardware-configuration.nix" "hosts/${dir}/disks.nix" \
            "modules/nixos/boot.nix"; do
@@ -103,10 +122,15 @@ adapt_backup() {
     fi
   done
   : > "$b/.ready"
+  # root 跑 build/install 时把备份交还给仓库属主, 避免下次普通用户 rm 不掉。
+  if [ "$(id -u)" = 0 ]; then
+    owner="$(stat -c %u:%g "$(git rev-parse --git-dir 2>/dev/null || echo .git)" 2>/dev/null || true)"
+    [ -n "$owner" ] && chown -R "$owner" "$b" 2>/dev/null || true
+  fi
 }
 
 restore_adapt() {
-  local dir root_dir f owner b
+  local dir root_dir f owner b failed=0
   dir="$(host_dir)"
   root_dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
   b="$(adapt_backup_dir)"
@@ -116,7 +140,7 @@ restore_adapt() {
     [ -n "$owner" ] || owner="$(stat -c %u:%g "$root_dir" 2>/dev/null || true)"
     if [ -f "$b/.ready" ]; then
       if [ -f "$b/$f" ]; then
-        cat "$b/$f" > "$f" 2>/dev/null || cp -p "$b/$f" "$f"
+        cat "$b/$f" > "$f" 2>/dev/null || cp -p "$b/$f" "$f" || failed=1
       else
         # 适配前该文件不存在（如首次生成 hardware-configuration.nix）
         rm -f "$f" 2>/dev/null || true
@@ -126,4 +150,9 @@ restore_adapt() {
     fi
     [ -n "$owner" ] && [ -e "$f" ] && chown "$owner" "$f" 2>/dev/null || true
   done
+  # 只有全部还原成功才清标记；失败则保留备份，下一次 adapt_backup 会重试。
+  if [ "$failed" = 0 ]; then
+    rm -f "$b/.ready" 2>/dev/null || sudo -n rm -f "$b/.ready" 2>/dev/null || failed=1
+  fi
+  return "$failed"
 }

@@ -19,6 +19,16 @@ FORCE=0   # -f/--force: 跳过磁盘确认 (README 记载的无人值守入口)
 HOST_NAME="$(host_name)"
 HOST_DIR="$(host_dir)"
 
+# mainUser / local.nix 预检必须在 disko 清盘之前完成:
+# 旧流程在 nixos-install 之后才解析, 配错用户名会在已经清盘后才失败。
+LOCAL_NIX="hosts/${HOST_DIR}/local.nix"
+[ -f "$LOCAL_NIX" ] || die "缺少 $LOCAL_NIX (请先按 README 配置 mainUser)"
+MAIN_USER="$(grep -oP 'mainUser[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?"\K[^"]+' "$LOCAL_NIX" 2>/dev/null | head -1 || true)"
+[ -n "$MAIN_USER" ] || die "无法从 $LOCAL_NIX 解析 mainUser, 拒绝继续"
+case "$MAIN_USER" in
+  root|*[!a-z0-9_-]*) die "mainUser 非法: $MAIN_USER (仅允许小写字母/数字/_/-)" ;;
+esac
+
 if ! TEMP=$(getopt -o d:fh --long disk:,force,help -n "$SCRIPT_NAME" -- "$@"); then
   echo "参数解析错误" >&2; exit 1
 fi
@@ -206,22 +216,18 @@ fi
 
 echo ""
 warn "即将清空 $DISK 全盘数据!"
-lsblk -o NAME,SIZE,TRAN,MODEL "$REAL_DISK"
+lsblk -o NAME,SIZE,TRAN,MODEL,SERIAL "$REAL_DISK"
 echo ""
-# 交互下回车 = 默认确认 (Y); n/N 取消。read 失败 (非交互 EOF, 如管道/CI)
-# 一律取消 —— 全盘 wipe 必须有人工在场, 不因回车默认而放行无人场景;
-# -f/--force 为唯一跳过途径 (Live CD 环境守卫与显式 --disk 仍在前置把关)。
+# 必须输入完整设备路径或 YES; 回车不再默认放行。read 失败 (非交互 EOF)
+# 一律取消 —— 全盘 wipe 不应在无人值守下误触发; -f/--force 仅为显式自动化入口。
 if [ "$FORCE" = 1 ]; then
   warn "-f 已跳过磁盘确认"
 else
-  printf "即将清空 %s 全盘数据, 继续? [Y/n] " "$DISK"
-  if read -r confirm; then
-    case "${confirm:-Y}" in
-      [Yy]) : ;;
-      *) info "已取消"; exit 0 ;;
-    esac
+  printf "确认清空请完整输入 %s (或 YES), 其他任意输入取消: " "$DISK"
+  if read -r confirm && { [ "$confirm" = "$DISK" ] || [ "$confirm" = "$REAL_DISK" ] || [ "$confirm" = "YES" ]; }; then
+    :
   else
-    info "非交互输入, 已取消"; exit 0
+    info "已取消"; exit 0
   fi
 fi
 
@@ -377,6 +383,42 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
   unset GITHUB_TOKEN   # 子进程统一经 NIX_CONFIG 获取, 避免多渠道泄漏
   info "GitHub token 已启用 (access-tokens)"
 fi
+
+# ---- secrets / host key 预检: 必须在 disko 清盘前通过 ----
+# 旧流程只预检 GitHub token, 完整 sops 解密发生在 nixos-install 后期;
+# host key 不匹配/secret 损坏会在已经清盘后才失败。这里先完整解密一次,
+# 并校验用户密码等关键字段, 避免不可逆操作之后才发现配置错误。
+preflight_secrets() {
+  local sec="$SCRIPT_DIR/secrets/secrets.yaml"
+  local age_key dec
+  [ -f "$sec" ] || die "缺少 $sec, 无法在清盘前验证 secrets"
+  [ -f /etc/ssh/ssh_host_ed25519_key ] \
+    || die "缺少 /etc/ssh/ssh_host_ed25519_key; 请先按 README 生成或恢复 host key"
+
+  age_key="$(mktemp)"
+  dec="$(mktemp)"
+  chmod 600 "$age_key" "$dec"
+  info "清盘前预检 secrets.yaml (完整 sops 解密, 超时 10 分钟)..."
+  if ! timeout 600 nix --extra-experimental-features "nix-command flakes" \
+      shell nixpkgs#sops nixpkgs#ssh-to-age -c sh -c "
+      ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key > '$age_key' 2>/dev/null
+      cd /tmp && SOPS_AGE_KEY_FILE='$age_key' sops -d '$sec' > '$dec' 2>/dev/null
+    "; then
+    rm -f "$age_key" "$dec"
+    die "secrets 预检失败 (host key 不匹配/网络不可用); 已在清盘前中止"
+  fi
+
+  for key in main-user-password github-username; do
+    val="$(sed -n "s/^${key}:[[:space:]]*//p" "$dec" | head -1 | tr -d '"')"
+    if [ -z "$val" ] || [ "${val#<}" != "$val" ]; then
+      rm -f "$age_key" "$dec"
+      die "secrets 预检失败: $key 未填写或仍是模板占位值"
+    fi
+  done
+  rm -f "$age_key" "$dec"
+  info "secrets 预检通过 (host key 可解密, 关键字段已填写)"
+}
+preflight_secrets
 
 # ============================================================================
 # 阶段 2: disko 分区 & 格式化 & 挂载
@@ -704,11 +746,7 @@ STORE_N=$(ls /mnt/nix/store 2>/dev/null | wc -l)
 info "nixos-install 完成标志校验通过 (store=$STORE_N 条)"
 
 # ---- 仓库就位: 复制到目标系统家目录 (日常使用无需再 clone) ----
-# 解析 mainUser (local.nix, 兼容 mkForce 两种写法)。解析失败直接 die ——
-# 兜底 "user" 会把仓库静默装到错误家目录, 比失败更难排查。
-MAIN_USER="$(grep -oP 'mainUser[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?"\K[^"]+' \
-  hosts/${HOST_DIR}/local.nix 2>/dev/null | head -1 || true)"
-[ -n "$MAIN_USER" ] || die "无法从 hosts/${HOST_DIR}/local.nix 解析 mainUser, 拒绝继续"
+# MAIN_USER 已在清盘前预检并解析; 此处直接使用, 避免清盘后才因用户名错误失败。
 # 前缀必须带 /mnt: persist 子卷经 disko 挂在 /mnt/persist, 裸 /persist 是
 # Live CD 自己的 tmpfs —— 写进去重启即焚, cp/chown/完成提示却照常"成功"
 # (首装实测: 装完 ~/code/nixos-config 凭空消失, 2302cea 引入即坏)
