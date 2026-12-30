@@ -819,14 +819,18 @@ fi
 # 甄别: 语法/求值错误重试无意义, 直接失败; daemon 挂/断连/网络类才值得重试。
 # profile 是 chroot 绝对 symlink (断链语义, 见下方强校验注释), 用 readlink 判。
 nixos_install_once() {
-  # 清掉上一轮留下的完成标志: rc!=0 后若 /mnt/etc/NIXOS 仍存在，
-  # 可能是上一次失败的残影，不能据此把本次失败当成成功。
+  # 清掉上一轮留下的完成标志: rc!=0 后若 /mnt/etc/NIXOS 或 system profile
+  # 仍存在，可能是上一次失败的残影，不能据此把本次失败当成成功。
+  local profile_before
+  profile_before=$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null || true)
   rm -rf /mnt/etc/NIXOS
   if nixos-install --flake ".#${CONFIG_NAME}" --no-channel-copy --no-root-password; then
     return 0
   fi
-  if [ -e /mnt/etc/NIXOS ] || [ -n "$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null)" ]; then
-    warn "nixos-install 退出码非 0, 但完成标志已生成 —— 视作安装成功"
+  if [ -e /mnt/etc/NIXOS ] \
+     || { [ -n "$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null)" ] \
+          && [ "$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null)" != "$profile_before" ]; }; then
+    warn "nixos-install 返回非 0，但本轮已生成系统；继续做 bootloader/EFI 硬校验"
     return 0
   fi
   return 1
