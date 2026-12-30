@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NixOS 安装脚本 —— disko 分区 + nixos-install
-# 用法: sudo ./scripts/install.sh --disk /dev/sdb [--desktop] [-f]
+# 用法: sudo ./scripts/install.sh --disk /dev/sdb [--desktop]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,7 +12,6 @@ source "$SCRIPT_DIR/scripts/common.sh"
 SCRIPT_NAME="$(basename "$0")"
 
 DISK=""
-FORCE=0   # -f/--force: 跳过磁盘确认 (README 记载的无人值守入口)
 # auto: 按 Live 实际资源选择; classic: 强制低内存安装器; disko: 强制 disko-install
 INSTALL_ENGINE="${INSTALL_ENGINE:-auto}"
 case "$INSTALL_ENGINE" in auto|classic|disko) ;; *) echo "INSTALL_ENGINE 须为 auto/classic/disko" >&2; exit 1 ;; esac
@@ -43,7 +42,6 @@ eval set -- "$TEMP"
 while true; do
   case "$1" in
     -d|--disk) DISK="$2"; shift 2 ;;
-    -f|--force) FORCE=1; shift ;;
     --desktop) INSTALL_PROFILE=desktop; shift ;;
     --headless) INSTALL_PROFILE=headless; shift ;;
     -h|--help) exit 0 ;;   # 帮助职责在统一入口 build.sh -h, 此处静默退出
@@ -233,16 +231,12 @@ warn "即将清空 $DISK 全盘数据!"
 lsblk -o NAME,SIZE,TRAN,MODEL,SERIAL "$REAL_DISK"
 echo ""
 # 必须输入完整设备路径或 YES; 回车不再默认放行。read 失败 (非交互 EOF)
-# 一律取消 —— 全盘 wipe 不应在无人值守下误触发; -f/--force 仅为显式自动化入口。
-if [ "$FORCE" = 1 ]; then
-  warn "-f 已跳过磁盘确认"
+# 一律取消 —— 全盘 wipe 不允许无人值守静默触发。
+printf "确认清空请完整输入 %s (或 YES), 其他任意输入取消: " "$DISK"
+if read -r confirm && { [ "$confirm" = "$DISK" ] || [ "$confirm" = "$REAL_DISK" ] || [ "$confirm" = "YES" ]; }; then
+  :
 else
-  printf "确认清空请完整输入 %s (或 YES), 其他任意输入取消: " "$DISK"
-  if read -r confirm && { [ "$confirm" = "$DISK" ] || [ "$confirm" = "$REAL_DISK" ] || [ "$confirm" = "YES" ]; }; then
-    :
-  else
-    info "已取消"; exit 0
-  fi
+  info "已取消"; exit 0
 fi
 
 # ============================================================================
@@ -512,7 +506,6 @@ fi
 if [ "$INSTALL_ENGINE" = disko ]; then
   [ "$MEM_MB" -ge 32768 ] || die "INSTALL_ENGINE=disko 在 Live 上需要 >=32G 内存 (当前 ${MEM_MB}M); 当前机器请用 classic"
   [ "$STORE_AVAIL_MB" -ge 24576 ] || die "INSTALL_ENGINE=disko 需要 >=24G 可写 store (当前 ${STORE_AVAIL_MB}M); 当前机器请用 classic"
-  [ "$FORCE" = 1 ] || warn "disko-install 将使用上方已确认的磁盘 $REAL_DISK"
   info "使用 disko-install: 分区 + nixos-install (忽略 resume_offset 精确注入)"
 
   # 释放残留挂载, 避免 disko-install 的 /mnt 被占用

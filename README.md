@@ -115,7 +115,7 @@ cat hosts/default/local.nix
 sudo ./scripts/install.sh -d /dev/sda   # -d 换成目标磁盘，如 /dev/sdb；默认 headless
 ```
 
-安装开始前会显示磁盘型号/序列号，并要求完整输入设备路径或 `YES` 确认；回车不再默认放行。`-f` 仅用于明确的人工无人值守场景，不建议在 README 流程中使用。第 3 步填的 `github-token` 会自动解密用于安装期拉取，**无需手动传参**；仅当 token 为占位或想换号试网络时：`sudo env GITHUB_TOKEN=ghp_xxx ./scripts/install.sh -d /dev/sda`。硬件适配全自动。
+安装开始前会显示磁盘型号/序列号，并要求完整输入设备路径或 `YES` 确认；回车不再默认放行，也没有静默跳过开关。第 3 步填的 `github-token` 会自动解密用于安装期拉取，**无需手动传参**；仅当 token 为占位或想换号试网络时：`sudo env GITHUB_TOKEN=ghp_xxx ./scripts/install.sh -d /dev/sda`。硬件适配全自动。
 
 默认安装 headless（无桌面）；需要首次安装即带桌面：
 
