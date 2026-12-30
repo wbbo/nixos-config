@@ -117,13 +117,9 @@ sudo ./scripts/install.sh -d /dev/sda   # -d 换成目标磁盘，如 /dev/sdb
 
 安装开始前会显示磁盘型号/序列号，并要求完整输入设备路径或 `YES` 确认；回车不再默认放行。`-f` 仅用于明确的人工无人值守场景，不建议在 README 流程中使用。第 3 步填的 `github-token` 会自动解密用于安装期拉取，**无需手动传参**；仅当 token 为占位或想换号试网络时：`sudo env GITHUB_TOKEN=ghp_xxx ./scripts/install.sh -d /dev/sda`。硬件适配全自动。
 
->=8G 内存可选用新版 `disko-install` 引擎（仍需先按上文生成 host key/secrets）：
-
-```bash
-sudo INSTALL_ENGINE=disko ./scripts/install.sh -d /dev/sda
-```
-
-classic 引擎保留低内存流程并精确注入 `resume_offset`；disko 引擎首启后执行一次 `./build.sh` 修正休眠偏移。
+> classic 是默认且推荐的安装方案，适合 Live CD 低内存环境；安装脚本会使用 zram/tmpfs 调优、store 搬运和精确 `resume_offset` 注入。
+>
+> `disko-install` 引擎仅作为实验性路径保留：它会在 Live 的 tmpfs store 里先构建完整系统闭包（当前约 20G），16G 内存机器不适用；不要使用 `INSTALL_ENGINE=disko`。
 
 > 安装脚本会在清盘前预检 `mainUser` 和完整 `secrets.yaml`；host key 不匹配或关键字段未填写会直接中止，不会先清盘再失败。
 

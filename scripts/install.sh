@@ -13,7 +13,7 @@ SCRIPT_NAME="$(basename "$0")"
 
 DISK=""
 FORCE=0   # -f/--force: 跳过磁盘确认 (README 记载的无人值守入口)
-# classic: 现有低内存安装器; disko: disko-install (>=8G 推荐)
+# classic: 现有低内存安装器 (默认/推荐); disko: disko-install (仅普通工作站)
 INSTALL_ENGINE="${INSTALL_ENGINE:-classic}"
 case "$INSTALL_ENGINE" in classic|disko) ;; *) echo "INSTALL_ENGINE 须为 classic 或 disko" >&2; exit 1 ;; esac
 
@@ -465,10 +465,10 @@ for f in "$DISKO_CFG" "hosts/${HOST_DIR}/hardware-configuration.nix" modules/nix
   fi
 done
 # ============================================================================
-# 新版引擎: disko-install (>=8G 内存)
+# 新版引擎: disko-install (仅普通工作站; Live 会先构建约 20G 闭包)
 # ============================================================================
 if [ "$INSTALL_ENGINE" = disko ]; then
-  [ "$MEM_MB" -ge 8192 ] || die "INSTALL_ENGINE=disko 需要 >=8G 内存 (当前 ${MEM_MB}M); 低内存请用 classic"
+  [ "$MEM_MB" -ge 32768 ] || die "INSTALL_ENGINE=disko 在 Live 上需要 >=32G 内存 (当前 ${MEM_MB}M); 当前机器请用 classic"
   [ "$FORCE" = 1 ] || warn "disko-install 将使用上方已确认的磁盘 $REAL_DISK"
   info "使用 disko-install: 分区 + nixos-install (忽略 resume_offset 精确注入)"
 
