@@ -13,9 +13,9 @@ SCRIPT_NAME="$(basename "$0")"
 
 DISK=""
 FORCE=0   # -f/--force: 跳过磁盘确认 (README 记载的无人值守入口)
-# classic: 现有低内存安装器 (默认/推荐); disko: disko-install (仅普通工作站)
-INSTALL_ENGINE="${INSTALL_ENGINE:-classic}"
-case "$INSTALL_ENGINE" in classic|disko) ;; *) echo "INSTALL_ENGINE 须为 classic 或 disko" >&2; exit 1 ;; esac
+# auto: 按 Live 实际资源选择; classic: 强制低内存安装器; disko: 强制 disko-install
+INSTALL_ENGINE="${INSTALL_ENGINE:-auto}"
+case "$INSTALL_ENGINE" in auto|classic|disko) ;; *) echo "INSTALL_ENGINE 须为 auto/classic/disko" >&2; exit 1 ;; esac
 
 # 主机名/主机目录自动从 flake.nix 读取 (networking.hostName 可在 local.nix 覆盖;
 # 解析逻辑见 scripts/common.sh 的 host_name/host_dir)
@@ -465,10 +465,30 @@ for f in "$DISKO_CFG" "hosts/${HOST_DIR}/hardware-configuration.nix" modules/nix
   fi
 done
 # ============================================================================
+# 引擎选择: auto 按 Live 实际资源判断
+# ============================================================================
+STORE_AVAIL_MB=0
+if [ -d /nix/.rw-store ]; then
+  STORE_AVAIL_MB=$(df -Pk /nix/.rw-store 2>/dev/null | awk 'NR==2 {print int($4/1024)}')
+  STORE_AVAIL_MB=${STORE_AVAIL_MB:-0}
+fi
+CPU_N=$(nproc 2>/dev/null || echo 1)
+if [ "$INSTALL_ENGINE" = auto ]; then
+  if [ "$(uname -m)" = x86_64 ] && [ "$MEM_MB" -ge 32768 ] \
+     && [ "$CPU_N" -ge 4 ] && [ "$STORE_AVAIL_MB" -ge 24576 ]; then
+    INSTALL_ENGINE=disko
+  else
+    INSTALL_ENGINE=classic
+  fi
+  info "自动选择安装引擎: $INSTALL_ENGINE (RAM=${MEM_MB}M, CPU=${CPU_N}, Live store=${STORE_AVAIL_MB}M)"
+fi
+
+# ============================================================================
 # 新版引擎: disko-install (仅普通工作站; Live 会先构建约 20G 闭包)
 # ============================================================================
 if [ "$INSTALL_ENGINE" = disko ]; then
   [ "$MEM_MB" -ge 32768 ] || die "INSTALL_ENGINE=disko 在 Live 上需要 >=32G 内存 (当前 ${MEM_MB}M); 当前机器请用 classic"
+  [ "$STORE_AVAIL_MB" -ge 24576 ] || die "INSTALL_ENGINE=disko 需要 >=24G 可写 store (当前 ${STORE_AVAIL_MB}M); 当前机器请用 classic"
   [ "$FORCE" = 1 ] || warn "disko-install 将使用上方已确认的磁盘 $REAL_DISK"
   info "使用 disko-install: 分区 + nixos-install (忽略 resume_offset 精确注入)"
 
