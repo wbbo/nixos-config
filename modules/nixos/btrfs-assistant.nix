@@ -29,13 +29,13 @@
 #      (曾尝试用 /etc/btrfs-assistant.conf 动态写入映射替代布局迁移: conf 由
 #       activation 脚本生成, 文件读取经 strace 确认正常, 但 QSettings 解析/匹配
 #       一层无法穿透, 放弃)
-#      恢复语义经源码核对 (Btrfs::restoreSubvol): 恢复 @persist 自身时, 程序先
-#      记录直接子代 (.snapshots), rename @persist → @persist_backup_<ts> 后再把
-#      子代从 backup rename 回新 @persist —— .snapshots 快照库连同全部历史快照
-#      自动迁回; 子代 rename 失败时程序会显式报错提示手动迁移。
-#      注意 (2026-12-30): 现在 @persist 还有 hot-cache 与 var/lib/libvirt 嵌套
-#      子卷，"仅一个直接子代"的前提已不成立；若程序只记录 .snapshots，restore
-#      后这两个目录会留在 backup。执行 restore 前先确认/备份，必要时手工迁回。
+#      恢复语义经源码 2.3.2 核对 (Btrfs::restoreSubvol): children(targetId)
+#      返回目标的全部直接子卷，恢复后逐个从 @persist_backup_<ts> rename 回新
+#      @persist；因此 .snapshots、hot-cache、var/lib/libvirt 都会自动迁移，
+#      不存在“只记录 .snapshots”的限制。若某个子卷 rename 失败，程序会返回
+#      “migration failed”并保留 backup，不会静默删除；此时不要重启，先执行
+#      btrfs subvolume list 确认，再把缺失子卷从 backup 手工 rename 回新目标。
+#      恢复前仍应停止 libvirt/snapper 等可能写入 @persist 的服务并做备份。
 { lib, ... }:
 {
   nixpkgs.overlays = [
