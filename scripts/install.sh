@@ -429,6 +429,18 @@ preflight_secrets() {
       die "secrets 预检失败: $key 未填写或仍是模板占位值"
     fi
   done
+
+  # mihomo 订阅可选: 没有真实 URL 时首启会跳过 mihomo, 但这里提前提示,
+  # 避免装完才发现代理不可用。块标量格式见 secrets.template.yaml。
+  mihomo_urls="$(
+    awk '/^mihomo-subscription-url:/{f=1;next} f&&/^[^[:space:]]/{exit} f{print}' "$dec" \
+      | grep -E '^[[:space:]]*https?://' \
+      | grep -vE 'YOUR-PROVIDER|REPLACE_ME|<机场' || true
+  )"
+  if [ -z "$mihomo_urls" ]; then
+    warn "mihomo-subscription-url 未填写/仍是占位值; 首次启动将跳过 mihomo"
+  fi
+
   rm -f "$age_key" "$dec"
   info "secrets 预检通过 (host key 可解密, 关键字段已填写)"
 }
