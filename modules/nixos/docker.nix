@@ -1,5 +1,6 @@
 # Docker 开发环境 —— 系统服务 + CLI + 数据持久化到 @persist
-# docker 组已由 users.nix 的 extraGroups 统一管理, 此处不重复。
+# 主用户不加入 docker 组（组权限等价 root）；日常使用 sudo docker，
+# docker.socket 仍由系统管理并在命令连接时自动唤醒守护进程。
 { config, pkgs, ... }:
 {
   virtualisation.docker = {

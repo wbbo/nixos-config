@@ -56,7 +56,7 @@
       "audio"
       "input"
       "video"
-      "docker"
+      # 不加入 docker 组：docker 组等价 root，日常用 sudo docker。
       "kvm"
       "libvirtd"
     ];

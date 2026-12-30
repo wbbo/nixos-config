@@ -44,6 +44,8 @@ token 用在三处（一份凭据、填一次 secrets）：
 > **架构限制**：当前 `flake.nix` 的 `system` 固定为 `x86_64-linux`。`hardware-configuration.nix` 中的“ARM 自动适配”是历史说明，实际不会自动生成 aarch64 输出；ARM 需要自行增加 `nixosConfigurations` 和硬件配置，`adapt-hardware.sh` 会拒绝非 x86_64 平台。
 >
 > 安装脚本自动完成：disko 分区格式化 → 硬件适配（内核模块/hostPlatform/swapfile）→ token 自动解密 → host key 固化 → `nixos-install`。按下面 6 步走即可。
+>
+> **Docker**：主用户不加入 `docker` 组，避免获得等价 root 的权限；Docker 命令使用 `sudo docker ...`（如 `sudo docker ps`），`docker.socket` 仍会在首次连接时自动唤醒守护进程。
 
 **第 1 步 · 克隆你的 fork**
 
