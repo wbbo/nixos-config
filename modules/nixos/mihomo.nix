@@ -52,6 +52,11 @@ let
       sha256 = "07kdpjkqw11mbx0b9p6r588687h6ln001hhp7n5gacwmaib9nycx";
     };
   };
+  mihomoDataChown = pkgs.writeShellScript "mihomo-data-chown" ''
+    set -eu
+    ${pkgs.coreutils}/bin/install -d -o mihomo -g mihomo -m 0700 /persist/var/lib/mihomo
+    ${pkgs.coreutils}/bin/chown -R --no-dereference mihomo:mihomo /persist/var/lib/mihomo
+  '';
 in {
   options.mihomo-ui = lib.mkOption {
     type = lib.types.enum [ "metacubexd" "yacd" "zashboard" ];
@@ -90,9 +95,8 @@ in {
       done
 
       # secret 缺失时用占位(分发模板可构建), 正式机由 sops 提供
-      # mihomo API secret 复用主用户密码; 该 secret 是 neededForUsers,
-      # 实际位于 /run/secrets-for-users/ (经 sops.secrets...path 引用, 早于 users 段就绪)
-      API_SECRET="$(cat ${config.sops.secrets.main-user-password.path} 2>/dev/null || echo 'changeme')"
+      # mihomo 控制 API 使用独立 secret, 不再复用主用户登录密码
+      API_SECRET="$(cat ${config.sops.secrets.mihomo-api-secret.path} 2>/dev/null || echo 'changeme')"
       # 订阅 URL 列表: secret 值为 YAML 块标量字符串, 每行一条 URL (sops-nix 仅支持字符串 secret)
       # secret 缺失 (分发模板) → 空数组, 由下方占位兜底; sub("\\r$") 兼容 CRLF 行尾
       SUB_JSON="$(cat /run/secrets/mihomo-subscription-url 2>/dev/null \
@@ -219,6 +223,10 @@ in {
       BindPaths = [
         "/persist/var/lib/mihomo:/var/lib/private/mihomo"
       ];
+      # DynamicUser 的 uid 在启动时分配; 用 "+" 让 root 在服务启动前把 bind
+      # 源目录 chown 给该动态用户。StateDirectory 不会处理 bind 源, 因此不能
+      # 依赖它或其他用户的权限。
+      ExecStartPre = [ "+${mihomoDataChown}" ];
     };
 
     # 首次安装后的 HM 激活会触发工具安装钩子 (magpie/nvm),
@@ -228,17 +236,12 @@ in {
     systemd.services."home-manager-${config.mainUser}".after = [ "mihomo.service" ];
 
     # 确保持久化目录在 BindPaths 前存在
-    # tmpfiles 阶段 mihomo 用户尚未创建 (DynamicUser), 用 root 创建后
-    # systemd 会在服务启动时 chown 到动态 uid (StateDirectory 机制)
+    # tmpfiles 阶段 mihomo 用户尚未创建 (DynamicUser), 先用 root 创建 0700;
+    # 服务启动时 ExecStartPre 再 chown 给动态 uid。目录不再使用 0777。
     #
-    # 注意: BindPaths 把此目录绑定到服务内 /var/lib/mihomo, mihomo 需写入
-    # cache.db。DynamicUser 的 uid 动态, 无法用静态属主,
-    # 且 StateDirectory 机制只 chown /var/lib/mihomo(宿主) 而不 chown 本目录,
-    # 故用 0777 (目录仅存 cache.db/订阅缓存, 非敏感; 规则集已 Nix store 本地化)。
-    # GEOIP/GEOSITE 数据库不再需要: 规则集化 (RULE-SET cncidr/private 等替代
-    # GEOIP 规则), 零 geo 文件依赖，零规则集下载依赖 (见 mihomo.template.yaml)。
+    # cache.db/订阅缓存需要写权限; 规则集已 Nix store 本地化, ui 为只读符号链接。
     systemd.tmpfiles.rules = [
-      "d /persist/var/lib/mihomo 0777 root root - -"
+      "d /persist/var/lib/mihomo 0700 root root - -"
     ];
 
     # 订阅 URL 有效但上游返回 0 个节点时，服务仍会 active；启动后周期检查
@@ -251,7 +254,7 @@ in {
       path = with pkgs; [ coreutils curl jq ];
       script = ''
         set -u
-        secret_file=/run/secrets-for-users/main-user-password
+        secret_file=${config.sops.secrets.mihomo-api-secret.path}
         [ -r "$secret_file" ] || exit 0
         secret=$(cat "$secret_file")
         i=0

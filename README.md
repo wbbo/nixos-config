@@ -96,7 +96,7 @@ sudo nix --extra-experimental-features 'nix-command flakes' \
   '
 ```
 
-sops 打开 vim，按注释逐项填写后 `:wq` 保存：`main-user-password` 填登录密码**明文**（系统自动派生哈希）；`github-username` / `github-token` 填准备 2 的凭据；其余按需。
+sops 打开 vim，按注释逐项填写后 `:wq` 保存：`main-user-password` 填登录密码**明文**（系统自动派生哈希）；`mihomo-api-secret` 填独立的随机 API 密钥；`github-username` / `github-token` 填准备 2 的凭据；其余按需。
 
 > ✅ `cat secrets/secrets.yaml` 显示 `ENC[AES256_GCM,...]` 密文即成功。
 
@@ -201,7 +201,7 @@ sudo nix --extra-experimental-features 'nix-command flakes' \
   sh -c 'export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key"; EDITOR=vim sops secrets/secrets.yaml'
 ```
 
-改 `main-user-password`（明文）或 `github-token` 等字段 → `:wq`（自动加密）→ `./build.sh`。
+改 `main-user-password`（明文）、`mihomo-api-secret` 或 `github-token` 等字段 → `:wq`（自动加密）→ `./build.sh`。
 
 > **GitHub token 失效**：`nix flake update` 401/403、`gh` 401 → 换新 token（[GitHub tokens](https://github.com/settings/tokens)，勾 `public_repo` + `read:org` + `gist`）→ 改 `github-token` 字段 → rebuild（gh 随激活钩子恢复）。
 

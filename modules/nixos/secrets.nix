@@ -52,9 +52,18 @@
 
       ### 主用户密码 (明文, sops 加密保护)
       # users.nix 激活时 mkpasswd 转 yescrypt 哈希注入 /etc/shadow (secrets 保持明文可维护)
-      # neededForUsers: 解密到 /run/secrets-for-users/ (早于 users 段就绪; mihomo API secret 复用此路径)
+      # neededForUsers: 解密到 /run/secrets-for-users/ (早于 users 段就绪)
       main-user-password = {
         neededForUsers = true;
+      };
+
+      ### mihomo 控制 API secret
+      # 与登录密码解耦: 只用于 mihomo external-controller 的 Bearer 认证。
+      # 非 neededForUsers: sops 解密到 /run/secrets/, 主用户可读取用于 WebUI 登录;
+      # mihomo activation (root) 和 provider-check (root) 可读取。
+      mihomo-api-secret = {
+        owner = config.mainUser;
+        mode = "0400";
       };
       ### Magpie S3 同步凭据（Cloudflare R2）
       # 服务运行于 mainUser，在 magpie-install 末尾读取并执行 s3 on。
@@ -81,7 +90,6 @@
 
       ### mihomo 订阅 URL 列表 (YAML 块标量字符串, 每行一条)
       # 由 mihomo.nix activationScripts 按行解析, 生成 provider1/provider2/... (root 读)
-      # mihomo API secret 复用 main-user-password (见 mihomo.nix), 不再单独定义
       mihomo-subscription-url = {
         owner = "root";
         group = "root";
