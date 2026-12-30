@@ -75,6 +75,7 @@ case "$INSTALL_PROFILE" in
   headless) CONFIG_NAME="$(host_name)-headless" ;;
   *) die "无效 profile: $INSTALL_PROFILE (须为 desktop/headless)" ;;
 esac
+info "构建 profile: $INSTALL_PROFILE (flake .#${CONFIG_NAME})"
 
 # 预热 sudo 缓存: adapt-hardware.sh 的 resume_offset 探测需 root 挂载 @swap,
 # 提前在此输入密码 (build 本就要密码), 探测走 sudo -n 免密; 无 tty 时
@@ -260,5 +261,14 @@ CONFIG_NAME="$HOST_NAME"
 # 构建用适配后的工作区文件; 退出时由上方 trap 还原 (系统已固化)
 sudo nixos-rebuild switch --flake ".#${CONFIG_NAME}" "${REBUILD_ARGS[@]}"
 
-# 只有切换成功才更新 profile; 失败保留原 profile
-printf '%s\n' "$INSTALL_PROFILE" > "$PROFILE_FILE"
+# 只有切换成功才更新 profile; 失败保留原 profile。
+# build.sh 可能以 sudo 运行; 文件属主交还仓库, 避免普通用户下一次无法写入。
+if ! printf '%s\n' "$INSTALL_PROFILE" > "$PROFILE_FILE" 2>/dev/null; then
+  printf '%s\n' "$INSTALL_PROFILE" | sudo tee "$PROFILE_FILE" >/dev/null
+fi
+if [ "$(id -u)" = 0 ]; then
+  PROFILE_OWNER="$(stat -c %u:%g "$SCRIPT_DIR" 2>/dev/null || true)"
+  [ -n "$PROFILE_OWNER" ] && chown "$PROFILE_OWNER" "$PROFILE_FILE" 2>/dev/null || true
+elif [ "$(stat -c %u:%g "$PROFILE_FILE" 2>/dev/null || true)" != "$(id -u):$(id -g)" ]; then
+  sudo chown "$(id -u):$(id -g)" "$PROFILE_FILE" 2>/dev/null || true
+fi

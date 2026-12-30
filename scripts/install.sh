@@ -515,6 +515,8 @@ if [ "$INSTALL_ENGINE" = disko ]; then
     cp -p "$PROFILE_FILE" "$PROFILE_BACKUP"
   fi
   printf '%s\n' "$INSTALL_PROFILE" > "$PROFILE_FILE"
+  PROFILE_OWNER="$(stat -c %u:%g "$SCRIPT_DIR" 2>/dev/null || true)"
+  [ -n "$PROFILE_OWNER" ] && chown "$PROFILE_OWNER" "$PROFILE_FILE" 2>/dev/null || true
 
   DISKO_INSTALL_ARGS=(
     --mode format
