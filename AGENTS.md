@@ -2,13 +2,13 @@
 
 ## Project Overview
 
-本仓库是个人单主机 **NixOS 26.11 Flakes** 桌面配置：Niri + Noctalia Shell，btrfs 子卷由 disko 声明式管理，家目录用 impermanence 持久化，secrets 用 sops-nix + SSH host key 加密，并集成 Magpie / Codex / pi 等非 Nix 打包的 AI Coding 工具。当前仓库为分发模板：`hostName` / `hostDir` 在 `flake.nix` 定义，本机实际用户与覆盖项在 `hosts/default/local.nix`。
+本仓库是个人单主机 **NixOS 26.11 Flakes** 桌面配置：Niri + Noctalia Shell，btrfs 子卷由 disko 声明式管理，家目录用 impermanence 持久化，secrets 用 sops-nix + SSH host key 加密，并集成 Magpie / Codex / pi 等非 Nix 打包的 AI Coding 工具。当前仓库为分发模板：`hostName` / `hostDir` 在 `flake.nix` 定义，本机实际用户与覆盖项在未跟踪的 `hosts/default/local.nix`（模板为 `local.nix.example`）。
 
 ## Architecture & Data Flow
 
 - 入口链：`flake.nix` → `nixosConfigurations.nixos`（桌面）/`nixosConfigurations.nixos-headless`（默认无桌面）→ `hosts/default/configuration.nix`（导入 base + 可选桌面模块）→ `modules/nixos/default.nix`（`desktop` specialArg 裁剪桌面模块）+ Home Manager（`modules/home/default.nix` 按 `desktop` 裁剪 Niri/Noctalia 等）。
 - `flake.nix` 通过 `specialArgs = { inherit inputs; hostName; }` 传参；HM 通过 `extraSpecialArgs = { inherit (inputs) noctalia; mainUser = config.mainUser; }` 获取用户与 `noctaliaPkg`（`_module.args`）。用户/主机名统一走 `config.mainUser` 与 `hostName`，禁止硬编码。
-- `hosts/default/local.nix` 可选：本机非机密定制，覆盖 `mainUser = lib.mkForce "wbb"`、`hostName`、`dataDisk.dirs`、可选 NVIDIA、机器专属激活钩子。
+- `hosts/default/local.nix.example` 可选：复制为 `hosts/default/local.nix`（已 gitignore）后填本机 `mainUser`、`hostName`、`dataDisk.dirs`、可选 NVIDIA、机器专属激活钩子。
 - 模块导入顺序敏感：impermanence **必须在 home-manager NixOS 模块之后**；HM 激活钩子（`lib.hm.dag.entryAfter`）决定配置投影时机。
 - 持久化：disko（`hosts/default/disks.nix`）建 `@root` / `@nix` / `@persist` / `@swap` 与嵌套 `@persist/.snapshots`；系统级 `modules/nixos/persist.nix` + 用户级 `modules/home/persist.nix` 显式列出持久化目录（`hideMounts = true`）。额外数据盘不写入 `disks.nix`（安装会把它一起格式化）：`modules/nixos/data-disk.nix` 自动挂载 `LABEL=data*` 到 `/persist/extra/<LABEL>`；`dataDisk.dirs` 将家目录 bind 到数据盘（该目录不再受 snapper 快照保护）。
 - Secrets：`modules/nixos/secrets.nix` 用 SSH host key 解密 `secrets/secrets.yaml` 到 `/run/secrets/*`；消费方包括 `github-netrc`、作者化执行部署、mihomo、magpie S3 等。`secrets/secrets.template.yaml` 是明文模板，`secrets.yaml` 必须保持 sops 密文。
@@ -17,7 +17,7 @@
 ## Key Directories
 
 - `flake.nix` — 入口：`hostName`/`hostDir`、桌面与 headless 两个配置。
-- `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix`（本机非机密定制）。
+- `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix.example`（本机定制模板；`local.nix` 未跟踪）。
 - `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入；涵盖网络、硬件、桌面、登录、secrets、snapper、data-disk、mihomo、虚拟化、nix-ld 等（如 `modules/nixos/networking.nix`）。
 - `modules/home/` — Home Manager 模块；桌面/应用配置位于 `programs/<name>.nix`（如 `modules/home/programs/git.nix`），`persist.nix` 是用户级持久化清单。
 - `scripts/` — `install.sh`（Live ISO 安装；默认 headless，`--desktop` 首装桌面）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）。
@@ -61,7 +61,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `hosts/default/configuration.nix` — 系统入口，disko/sops-nix/HM/impermanence 接线。
 - `hosts/default/disks.nix` — GPT + btrfs 子卷布局，swapfile 模板（`DISK_DEVICE_PLACEHOLDER` 由安装器替换）。
 - `hosts/default/hardware-configuration.nix` — 安装时生成、之后静态使用的硬件配置。
-- `hosts/default/local.nix` — 本机覆盖、`dataDisk.dirs`、可选 NVIDIA、本地激活钩子。
+- `hosts/default/local.nix.example` — 本机定制模板；复制为未跟踪的 `hosts/default/local.nix` 后填 `dataDisk.dirs`、可选 NVIDIA、本地激活钩子。
 - `modules/nixos/features.nix` — `features.audio.enable` 开关；桌面裁剪由 flake specialArg / `build.sh` profile 决定。
 - `modules/nixos/desktop-packages.nix` — 桌面 profile 的图形/办公软件包。
 - `modules/nixos/kmscon.nix` — headless 本地 TTY 的 kmscon + fontconfig 字体（desktop 不启用）。

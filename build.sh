@@ -83,7 +83,7 @@ case "$INSTALL_PROFILE" in
   headless) CONFIG_NAME="$(host_name)-headless" ;;
   *) die "无效 profile: $INSTALL_PROFILE (须为 desktop/headless)" ;;
 esac
-info "构建 profile: $INSTALL_PROFILE (flake .#${CONFIG_NAME})"
+info "构建 profile: $INSTALL_PROFILE (flake path:${SCRIPT_DIR}#${CONFIG_NAME})"
 
 # 预热 sudo 缓存: adapt-hardware.sh 的 resume_offset 探测需 root 挂载 @swap,
 # 提前在此输入密码 (build 本就要密码), 探测走 sudo -n 免密; 无 tty 时
@@ -267,7 +267,9 @@ CONFIG_NAME="$HOST_NAME"
 [ "$INSTALL_PROFILE" = headless ] && CONFIG_NAME="${HOST_NAME}-headless"
 
 # 构建用适配后的工作区文件; 退出时由上方 trap 还原 (系统已固化)
-sudo nixos-rebuild switch --flake ".#${CONFIG_NAME}" "${REBUILD_ARGS[@]}"
+# 用 path: 引用而不是 Git 树，确保未跟踪但本机保留的 hostName/mainUser
+# （hosts/default/local.nix）也参与求值；本地文件不会进入 Git。
+sudo nixos-rebuild switch --flake "path:${SCRIPT_DIR}#${CONFIG_NAME}" "${REBUILD_ARGS[@]}"
 
 # 只有切换成功才更新 profile; 失败保留原 profile。
 # build.sh 可能以 sudo 运行; 文件属主交还仓库, 避免普通用户下一次无法写入。

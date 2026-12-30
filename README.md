@@ -4,7 +4,7 @@
 
 基于 **NixOS 26.11 Flakes** 的桌面配置（[Niri](https://github.com/YaLTeR/niri) + [Noctalia Shell](https://github.com/noctalia-dev/noctalia-shell)，btrfs 四子卷 + 嵌套 `.snapshots` 快照子卷由 [disko](https://github.com/nix-community/disko) 管理，secrets 用 [sops-nix](https://github.com/Mic92/sops-nix) + SSH host key 加密）。
 
-按**两个场景**组织：安装与日常使用（场景一）/ 重装与更换设备（场景二）。用户名/主机名在 `hosts/default/local.nix` 定制，secrets 在 `secrets/`。
+按**两个场景**组织：安装与日常使用（场景一）/ 重装与更换设备（场景二）。用户名/主机名在未跟踪的 `hosts/default/local.nix` 定制（模板为 `local.nix.example`），secrets 在 `secrets/`。
 
 > **这是完整的可分发 NixOS 桌面方案**：fork 到你的账户、填好 secrets，一条 `install.sh` 即可装出同款桌面。开始前先完成下方「准备工作」（约 10 分钟）。更多细节见 `AGENTS.md` 与 `doc/`。
 
@@ -107,9 +107,9 @@ sops 打开 vim，按注释逐项填写后 `:wq` 保存：`main-user-password` �
 **第 4 步 · 配置用户名 / 主机名 / mihomo WebUI**
 
 ```bash
-sed -i 's/wbb/<你的用户名>/g' hosts/default/local.nix   # 主机名同步改为同名
-# 或手动 vim hosts/default/local.nix，核对：
-# hostName = "wbb"; mainUser = lib.mkForce "wbb"; mihomo-ui = "zashboard";  # metacubexd / yacd / zashboard
+[ -e hosts/default/local.nix ] || cp hosts/default/local.nix.example hosts/default/local.nix
+${EDITOR:-vim} hosts/default/local.nix
+# 修改 hostName / mainUser / mihomo-ui；local.nix 已被 .gitignore 忽略，不会提交个人配置
 cat hosts/default/local.nix
 ```
 
@@ -272,7 +272,7 @@ nixos-config/
 ├── .sops.yaml                      # sops 规则 (host key 派生的 age 公钥)
 ├── hosts/default/
 │   ├── configuration.nix           #   入口: 硬件 + 系统模块 + Home Manager
-│   ├── local.nix                   #   本机定制 (用户名/主机名/mihomo-ui，非机密)
+│   ├── local.nix.example           #   本机定制示例 (复制为 local.nix；local.nix 不入库)
 │   ├── disks.nix                   #   disko 声明式分区布局
 │   └── hardware-configuration.nix  #   由 adapt-hardware.sh 自动生成
 ├── modules/
@@ -308,7 +308,7 @@ nixos-config/
 
 | 项目 | 值 |
 |------|-----|
-| 主机名 / 用户 | 模板默认 `nixos` / `user`（本仓库 `local.nix` 设为 `wbb`） |
+| 主机名 / 用户 | 模板默认 `nixos` / `user`（本机值写在未跟踪的 `local.nix`） |
 | Shell | fish + starship |
 | 登录管理 | greetd → niri-session |
 | 合成器 / 面板 | Niri (scrollable-tiling) + Noctalia v5 |
@@ -319,7 +319,7 @@ nixos-config/
 | 快照 | Snapper @persist (12h + 7d + 4w + 6m) |
 | 时区 / Nix 镜像 | Asia/Shanghai / 上海交大镜像 + cache.nixos.org |
 
-**自定义用户名/主机名**：在 `hosts/default/local.nix` 改（`mainUser` + `hostName`），无需改 `flake.nix`（输出名固定 `.#nixos`）。改后 `./build.sh` 生效。
+**自定义用户名/主机名**：把 `hosts/default/local.nix.example` 复制为 `hosts/default/local.nix`，修改 `mainUser` + `hostName`；`local.nix` 已被 `.gitignore` 忽略，不会提交个人配置。无需改 `flake.nix`（输出名固定 `.#nixos`）。改后 `./build.sh` 生效（`build.sh` 用 `path:` 引用，会把未跟踪的 `local.nix` 纳入求值）。
 
 ---
 

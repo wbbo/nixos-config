@@ -1,0 +1,30 @@
+# 本机定制示例 —— 复制为 hosts/default/local.nix 后修改。
+# local.nix 已被 .gitignore 忽略，不会把主机名/用户名等个人配置提交到模板仓库。
+# 仓库根目录执行：
+#   cp hosts/default/local.nix.example hosts/default/local.nix
+{ config, lib, pkgs, ... }:
+{
+  # 主机名与登录用户；flake 输出名固定为 nixos，不受 hostName 影响。
+  hostName = "nixos";
+  mainUser = lib.mkForce "user";
+
+  # mihomo WebUI 面板: metacubexd / yacd / zashboard
+  mihomo-ui = "metacubexd";
+
+  # 额外数据盘示例：新磁盘 mkfs.btrfs -L data2 /dev/sdX1 后自动挂载。
+  # dataDisk.labelPattern = "^data[1-9][0-9]*$";
+  # dataDisk.dirs = { "code" = "data2"; };
+
+  # 媒体目录示例：需要独占 label=data 的磁盘时启用。
+  # mediaDisk.enable = true;
+  # mediaDisk.dirs = [ "Videos" "Pictures" "Downloads" "Documents" ];
+
+  # GTX 960M/Maxwell 等需要专有驱动的机器：两行必须成对启用。
+  # hardware.nvidia.package = config.boot.kernelPackages.nvidiaPackages.legacy_580;
+  # hardware.nvidia.open = lib.mkForce false;
+
+  # 本机 mihomo 规则补丁（仓库内脚本，可选）。
+  # system.activationScripts.mihomo-local = lib.stringAfter [ "mihomo-config" ] ''
+  #   ${./mihomo-local-patch.sh}
+  # '';
+}

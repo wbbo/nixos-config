@@ -19,7 +19,9 @@
 !.sops.yaml
 !*.yaml
 !hosts/default/hardware-configuration.nix
-# 本地定制 hosts/default/local.nix 作为模板已跟踪; fork 后按 README 改 hostName/mainUser
+!hosts/default/local.nix.example
+# 本机定制不入库：复制 local.nix.example 为本机 local.nix 后自行修改。
+hosts/default/local.nix
 # secrets/secrets.yaml 为 sops 加密密文, 直接签入 git (Nix flake 读取需要文件被追踪)。
 # 接收者: 用 secrets/secrets.template.yaml 重建 → 填真实值 → 用自己的 age 公钥重加密
 # 覆盖后 commit 到自己的 fork (勿向原模板仓库回推自己的密文)。

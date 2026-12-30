@@ -63,7 +63,8 @@
 
   outputs = { self, nixpkgs, ... }@inputs: let
     # 固定主机名 —— 仅决定 flake 输出名 (nixosConfigurations.<hostName>) 与 networking.hostName 默认值。
-    # 实际主机名/用户名在 hosts/<hostDir>/local.nix 覆盖 (networking.hostName / mainUser), 无需修改此处。
+    # 实际主机名/用户名在未跟踪的 hosts/<hostDir>/local.nix 覆盖 (networking.hostName / mainUser), 无需修改此处。
+    # 模板: hosts/<hostDir>/local.nix.example；build.sh 使用 path: 引用以纳入该本机文件。
     hostName = "nixos";
     # 物理主机目录 —— hosts/<hostDir>/ 下的配置目录 (可独立于 hostName 命名)
     hostDir = "default";
