@@ -97,14 +97,12 @@ if [ -f "$HW_NIX" ]; then
     KERNEL_MODS='  boot.kernelModules = [ ];'
   fi
   if [ -z "$INITRD_MODS" ]; then
-    warn "无法从 hardware-configuration.nix 提取内核模块, 使用默认值"
-    INITRD_MODS='"ahci" "nvme" "sd_mod" "usb_storage" "usbhid" "uas"
-      "xhci_pci" "ehci_pci" "iwlwifi" "iwlmvm" "iwldvm"'
+    warn "无法从 hardware-configuration.nix 提取内核模块, 使用最小默认值"
+    INITRD_MODS='"xhci_pci" "ahci" "nvme" "usbhid" "sd_mod" "sr_mod"'
   fi
 else
-  warn "nixos-generate-config 失败, 使用默认硬件检测"
-  INITRD_MODS='"ahci" "nvme" "sd_mod" "usb_storage" "usbhid" "uas"
-    "xhci_pci" "ehci_pci" "iwlwifi" "iwlmvm" "iwldvm"'
+  warn "nixos-generate-config 失败, 使用最小默认硬件检测"
+  INITRD_MODS='"xhci_pci" "ahci" "nvme" "usbhid" "sd_mod" "sr_mod"'
   INITRD_KMODS='  boot.initrd.kernelModules = [ ];'
   KERNEL_MODS='  boot.kernelModules = [ ];'
 fi

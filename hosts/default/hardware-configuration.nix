@@ -5,11 +5,10 @@
   # 文件系统支持 —— 从 hosts/default/disks.nix 自动推导
   boot.initrd.supportedFilesystems = [ "btrfs" "vfat" ];
   boot.initrd.availableKernelModules = [
-    # SCSI/VMware HBA: 覆盖 LSI Logic (spi)、PVSCSI 等, 防止模板被同步到已装机后 initrd 找不到根盘
-    "mptspi" "mptscsih" "scsi_transport_spi" "sym53c8xx"
-    "vmw_pvscsi" "mpt3sas" "mpt2sas" "megaraid_sas"
-    "ahci" "nvme" "sd_mod" "usb_storage" "usbhid" "uas"
-    "xhci_pci" "ehci_pci" "iwlwifi" "iwlmvm" "iwldvm"
+    # 当前主机实际根盘/输入所需的最小集合；安装时 nixos-generate-config 会按
+    # 目标硬件重写本文件。不要在这里恢复 iwlwifi/mpt*/megaraid 等通用 HBA、
+    # 网络模块：它们不会被 initrd 加载，却会扩大 initrd 和攻击面。
+    "xhci_pci" "ahci" "nvme" "usbhid" "sd_mod" "sr_mod"
   ];
   # 具体内核模块在安装时自动检测, 此处保持通用 (CPU 微码固定双开于 modules/nixos/hardware.nix)
   # 分发默认 x86_64; install.sh 安装时按 Live CD 架构 (uname -m) 重写,
