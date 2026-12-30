@@ -389,3 +389,19 @@ activation 期的 tmpfiles 建; 取 bashInteractive 与 `/bin/sh` 同包)。
 `nixos-rebuild build --flake .#nixos` 通过 → 构建产物的
 `lib/tmpfiles.d/00-nixos.conf:6` 含该行; 切换后 `ls -l /bin/bash`、
 `bash -c 'echo ok'` 直接可用 (不经 `/run/current-system/sw/bin` 前缀)。
+
+2026-12-30 启动优化：移除 NetworkManager-wait-online 并实测:
+
+**改动**: `systemd.services.NetworkManager-wait-online.enable = lib.mkForce false`
+(实测该单元 2.981s; 本机只有 docker/mihomo 依赖, docker 无常驻容器);
+mihomo 改由 NetworkManager dispatcher 在物理网卡 up 后重启刷新 provider,
+忽略 `Mihomo`/`lo`/`tun*`/容器网桥并 15s 防抖, 避免 TUN up 事件触发 restart 死循环。
+
+**实测 (2026-12-30 重启后)**: firmware 8.089s + loader 2.018s + kernel 397ms
++ initrd 3.049s + userspace 3.640s = **17.196s**; 改前为 22.068s,
+节省 4.872s。`NetworkManager-wait-online.service` masked/inactive;
+mihomo 17:54:31 启动, dispatcher 17:54:34 重启一次后 active,
+provider 6 个节点, 代理 204, `systemctl --failed` 为空。
+
+**注意**: 若以后 docker 常驻容器强依赖 early network-online, 需恢复该单元
+或给容器服务单独加依赖, 不要直接依赖本次禁用。
