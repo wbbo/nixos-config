@@ -1,4 +1,5 @@
 # SOPS 创建规则 —— 加密 secrets.yaml 使用的 age 公钥 (recipient) 列表。
+# 当前 recipient 指纹: host=8f137f8551969f25, backup=dee9ec2b0c6bef3b
 #
 # 密钥体系: 本项目用 SSH 主机密钥 (host key) 派生 age 密钥。
 #   公钥 = ssh-to-age -i /etc/ssh/ssh_host_ed25519_key.pub
@@ -17,15 +18,6 @@
 #     类型, 用 >- 折叠标量换行书写: 解析时换行折叠为空格, 得到 "key1, key2" 单个
 #     string; 折叠块内不能写 # 注释 (会被当作 key 内容)
 #
-# >- 折叠标量写法示范 (多 recipient):
-#   记号: > = 每个换行折叠为一个空格; - = 剥离块末尾的最终换行
-#   单 key (当前):                    age: >-
-#                                      age12wxr8medgg97ala9r6wnsauast8v7x6l29jcvcgk6hrv7vfzzdsqhtrytf
-#   → 解析为: "age12wxr8medgg97ala9r6wnsauast8v7x6l29jcvcgk6hrv7vfzzdsqhtrytf"
-#   多 key (追加后):                  age: >-
-#                                      age12wxr8medgg97ala9r6wnsauast8v7x6l29jcvcgk6hrv7vfzzdsqhtrytf,
-#                                      age1NEWXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXNOTE
-#   → 解析为: "age12wxr8me..., age1NEWXXX..." (逗号+换行折叠成 ", ", 恰为分隔)
 #
 # 注意点:
 #   - 逗号必须紧跟在上一 key 末尾 (漏逗号 → 折叠成 "key1 key2" 一个损坏的
@@ -36,7 +28,9 @@
 
 creation_rules:
   - path_regex: secrets/secrets\.yaml$
-    # 第二个 recipient 是备份 SSH key 派生的 age key；私钥在
+    # recipient 1: 当前 host key age (8f137f8551969f25)
+    # recipient 2: 离线备份 SSH key age (dee9ec2b0c6bef3b)
+    # 备份私钥不入库，也不应长期放在 /persist；离线保存。
     age: >-
       age12wxr8medgg97ala9r6wnsauast8v7x6l29jcvcgk6hrv7vfzzdsqhtrytf,
       age1catgumrj5h753wh82hauhdt2mem3x3gl03etkjyl0rrlnxnme3vq7g0m42
