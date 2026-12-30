@@ -155,16 +155,24 @@
           ${pkgs.coreutils}/bin/chmod 600 /root/.ssh/authorized_keys
         fi
 
-        # mainUser (属主 mainUser; HM ssh-identity 钩子仅管 id_ed25519, 不碰此文件)
+        # mainUser 的 authorized_keys 采用受管行标记：每次激活删除旧的
+        # managed-by-secrets 行和当前 key 的旧式无标记行，再写当前 key。
+        # 其它人工添加的 key 保留；历史上已被轮换掉的无标记 key 无法识别，
+        # 需要人工清理一次。
         U_HOME="$(${pkgs.getent}/bin/getent passwd ${config.mainUser} | ${pkgs.coreutils}/bin/cut -d: -f6)"
         if [ -n "$U_HOME" ] && [ -d "$U_HOME" ]; then
+          AUTH="$U_HOME/.ssh/authorized_keys"
           ${pkgs.coreutils}/bin/mkdir -p "$U_HOME/.ssh"
           ${pkgs.coreutils}/bin/chmod 700 "$U_HOME/.ssh"
-          ${pkgs.coreutils}/bin/touch "$U_HOME/.ssh/authorized_keys"
-          ${pkgs.coreutils}/bin/chmod 600 "$U_HOME/.ssh/authorized_keys"
-          ${pkgs.gnugrep}/bin/grep -qxF -e "$PUB" "$U_HOME/.ssh/authorized_keys" \
-            || ${pkgs.coreutils}/bin/echo "$PUB" >> "$U_HOME/.ssh/authorized_keys"
-          ${pkgs.coreutils}/bin/chown ${config.mainUser}:users "$U_HOME/.ssh" "$U_HOME/.ssh/authorized_keys"
+          ${pkgs.coreutils}/bin/touch "$AUTH"
+          TMP="$(${pkgs.coreutils}/bin/mktemp)"
+          ${pkgs.gnugrep}/bin/grep -vxF -e "$PUB" "$AUTH" 2>/dev/null \
+            | ${pkgs.gnugrep}/bin/grep -vE ' # managed-by-secrets$' > "$TMP" || true
+          ${pkgs.coreutils}/bin/printf '%s # managed-by-secrets\n' "$PUB" >> "$TMP"
+          ${pkgs.coreutils}/bin/cat "$TMP" > "$AUTH"
+          ${pkgs.coreutils}/bin/rm -f "$TMP"
+          ${pkgs.coreutils}/bin/chmod 600 "$AUTH"
+          ${pkgs.coreutils}/bin/chown ${config.mainUser}:users "$U_HOME/.ssh" "$AUTH"
         fi
       fi
     '';

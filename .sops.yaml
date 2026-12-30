@@ -36,5 +36,7 @@
 
 creation_rules:
   - path_regex: secrets/secrets\.yaml$
+    # 第二个 recipient 是备份 SSH key 派生的 age key；私钥在
     age: >-
-      age12wxr8medgg97ala9r6wnsauast8v7x6l29jcvcgk6hrv7vfzzdsqhtrytf
+      age12wxr8medgg97ala9r6wnsauast8v7x6l29jcvcgk6hrv7vfzzdsqhtrytf,
+      age1catgumrj5h753wh82hauhdt2mem3x3gl03etkjyl0rrlnxnme3vq7g0m42
