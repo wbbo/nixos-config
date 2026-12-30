@@ -12,7 +12,7 @@
     "xhci_pci" "ehci_pci" "iwlwifi" "iwlmvm" "iwldvm"
   ];
   # 具体内核模块在安装时自动检测, 此处保持通用 (CPU 微码固定双开于 modules/nixos/hardware.nix)
-  # 分发默认 x86_64; install.sh 安装时按 Live CD 架构 (uname -m) 重写,
-  # ARM 机器 (aarch64 等) 自动适配。不能省略: nixpkgs 的 hostPlatform 无默认值。
+  # 当前 flake.nix 的 system 固定为 x86_64-linux；需要 ARM 时必须同时增加
+  # aarch64-linux 输出并调整该 hostPlatform，不能只依赖本注释。
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
 }
