@@ -43,6 +43,8 @@
     starship
     cmatrix
     yazi                         # TUI 文件管理器
+    tmux                         # 终端复用
+    libva-utils                  # vainfo: 硬件解码诊断
 
     # 无线 / 网络诊断
     iw

@@ -5,7 +5,6 @@
     ### 桌面管理 / 办公
     btrfs-assistant             # Snapper/btrfs 图形管理 (Qt)
     libreoffice                 # 办公套件; 默认含 zh-CN
-    libva-utils
 
     ### Wayland 工具链
     wl-clipboard

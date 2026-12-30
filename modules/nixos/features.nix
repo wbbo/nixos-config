@@ -7,4 +7,10 @@
     default = true;
     description = "启用 Niri/Noctalia 桌面、greetd、音视频/外设与桌面软件包";
   };
+
+  options.features.audio.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = "启用 PipeWire/rtkit 音频栈 (headless 的 pigma 也需要)";
+  };
 }

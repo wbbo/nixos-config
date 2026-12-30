@@ -1,6 +1,8 @@
-# 音频:PipeWire(PulseAudio 的现代替代,Wayland 友好)
-{ pkgs, ... }:
+# 音频: PipeWire/rtkit (Wayland 友好; headless 的 pigma 也使用)
+# 由 features.audio.enable 控制, 默认开启; 纯服务器可在 local.nix 关闭。
+{ config, lib, pkgs, ... }:
 {
+  config = lib.mkIf config.features.audio.enable {
   security.rtkit.enable = true;
 
   services.pipewire = {
@@ -42,4 +44,5 @@
   services.udev.extraRules = ''
     ACTION=="add", SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="Redmi", RUN+="${pkgs.alsa-utils}/bin/amixer -c Redmi sset PCM 100%%"
   '';
+  };
 }
