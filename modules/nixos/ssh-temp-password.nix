@@ -66,7 +66,9 @@ in
       users = [ config.mainUser ];
       commands = [
         {
-          command = "${sshTempPassword}/bin/ssh-temp-password";
+          # sudo 不解析 symlink, 用户实际执行 /run/current-system/sw/bin/...;
+          # 写 store 路径会导致规则不命中, 每次都要求密码 (2026-12-30 实测)。
+          command = "/run/current-system/sw/bin/ssh-temp-password";
           options = [ "NOPASSWD" ];
         }
       ];
