@@ -13,7 +13,8 @@
 
     # Noctalia Shell —— 面板/通知/启动器/锁屏/壁纸(替代 waybar+mako+swaybg)
     # quickshell 由 noctalia 内部管理,无需在此声明
-    # 跟踪 main 分支, 升级: nix flake update noctalia
+    # 固定到已验证的 rev，升级时手动改 rev 后 nix flake lock --update-input noctalia，
+    # 避免 nix flake update 把主分支未验证的 quickshell API 变动带进来。
     # (分支解析走 api.github.com, 凭据由 github-netrc 的 api.github.com 条目提供,
     #  见 secrets.template.yaml; 安装期用 GITHUB_TOKEN 环境变量, 见 install.sh)
     # 注意: 不 follow 我们的 26.11 nixpkgs —— Noctalia 官方用 nixos-unstable
@@ -25,7 +26,7 @@
       url = "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
     };
     noctalia = {
-      url = "github:noctalia-dev/noctalia-shell";
+      url = "github:noctalia-dev/noctalia-shell/454e206ebf0303e69e9ad491cd95cf00dbd01055";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
 
