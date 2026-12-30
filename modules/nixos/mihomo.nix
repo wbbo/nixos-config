@@ -184,6 +184,32 @@ in {
     # 无订阅时不启动服务；activation 生成 marker, 首启/rebuild 都生效。
     systemd.services.mihomo.unitConfig.ConditionPathExists = "/run/mihomo/enabled";
 
+    # 不等 network-online (省 3s) 后，mihomo 可能早于路由/DNS 就绪而拉不到订阅；
+    # NetworkManager 报告 up/连接变化时重启一次，让 provider 在真实网络下刷新。
+    networking.networkmanager.dispatcherScripts = [
+      {
+        source = pkgs.writeShellScript "mihomo-network-refresh" ''
+          # NetworkManager dispatcher: $1=接口, $2=动作
+          # 不用 connectivity-change: mihomo 自己建 TUN 会触发它, 造成 restart 死循环。
+          # 只看物理网卡 up；忽略 mihomo TUN/lo/容器网桥，并用时间戳防抖。
+          case "$2" in
+            up|vpn-up)
+              case "$1" in
+                lo|Mihomo|mihomo|tun*|docker*|br-*|veth*|virbr*|podman*) exit 0 ;;
+              esac
+              [ -e /run/mihomo/enabled ] || exit 0
+              stamp=/run/mihomo-network-refresh.stamp
+              now=$(${pkgs.coreutils}/bin/date +%s)
+              last=$(cat "$stamp" 2>/dev/null || echo 0)
+              if [ $((now - last)) -lt 15 ]; then exit 0; fi
+              printf '%s\n' "$now" > "$stamp"
+              ${pkgs.systemd}/bin/systemctl restart mihomo.service 2>/dev/null || true
+              ;;
+          esac
+        '';
+      }
+    ];
+
     systemd.services.mihomo.serviceConfig = {
       AmbientCapabilities = lib.mkForce "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_PTRACE";
       CapabilityBoundingSet = lib.mkForce "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_PTRACE";

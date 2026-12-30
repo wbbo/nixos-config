@@ -18,6 +18,11 @@
     ### 无线网络守护进程(NetworkManager 后端)
     # 已废弃 wireless.* 配置;Wi-Fi 由 NetworkManager 全权接管
 
+    # 开机不等 NetworkManager-wait-online: 本机只有 docker/mihomo 依赖
+    # network-online.target，docker 无容器、mihomo 由 dispatcher 在网络就绪后
+    # 重启刷新 provider；wait-online 实测占 2.981s，禁用后直接省掉。
+    systemd.services.NetworkManager-wait-online.enable = lib.mkForce false;
+
     networking.firewall = {
       enable = true;
       # 22 全局放行 —— 端口可达性与认证强度是两个独立维度: 认证层收紧为
