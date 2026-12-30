@@ -252,6 +252,52 @@ in {
       "d /persist/var/lib/mihomo 0777 root root - -"
     ];
 
+    # 订阅 URL 有效但上游返回 0 个节点时，服务仍会 active；启动后周期检查
+    # provider 总节点数，全部为 0 才记一条 warning（单个空 provider 不告警）。
+    # 用 timer 而非 ExecStartPost，避免网络/API 慢时拖住启动链。
+    systemd.services.mihomo-provider-check = {
+      description = "检查 mihomo provider 是否真的拿到了节点";
+      after = [ "mihomo.service" ];
+      unitConfig.ConditionPathExists = "/run/mihomo/enabled";
+      path = with pkgs; [ coreutils curl jq ];
+      script = ''
+        set -u
+        secret_file=/run/secrets-for-users/main-user-password
+        [ -r "$secret_file" ] || exit 0
+        secret=$(cat "$secret_file")
+        i=0
+        while [ "$i" -lt 6 ]; do
+          body=$(curl -fsS --max-time 3 \
+            -H "Authorization: Bearer $secret" \
+            http://127.0.0.1:9090/providers/proxies 2>/dev/null) || {
+            i=$((i + 1)); sleep 5; continue
+          }
+          total=$(printf '%s' "$body" | jq '[.providers[]? | (.proxies // []) | length] | add // 0' 2>/dev/null) || total=
+          if [ -n "$total" ]; then
+            if [ "$total" -eq 0 ]; then
+              echo "mihomo-provider-check: 所有 provider 节点数为 0 (检查订阅/网络)" >&2
+            fi
+            exit 0
+          fi
+          i=$((i + 1)); sleep 5
+        done
+        echo "mihomo-provider-check: 无法从 API 读取 provider 状态" >&2
+        exit 0
+      '';
+      serviceConfig = {
+        Type = "oneshot";
+        Nice = 19;
+      };
+    };
+    systemd.timers.mihomo-provider-check = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "60s";
+        OnUnitActiveSec = "5min";
+        Unit = "mihomo-provider-check.service";
+      };
+    };
+
     # TUN 需要 ip_forward=1 (mixed/system 栈通过内核 TUN 设备路由)
     boot.kernel.sysctl = {
       "net.ipv4.ip_forward" = 1;
