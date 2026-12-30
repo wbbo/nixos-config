@@ -62,8 +62,9 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `hosts/default/disks.nix` — GPT + btrfs 子卷布局，swapfile 模板（`DISK_DEVICE_PLACEHOLDER` 由安装器替换）。
 - `hosts/default/hardware-configuration.nix` — 安装时生成、之后静态使用的硬件配置。
 - `hosts/default/local.nix` — 本机覆盖、`dataDisk.dirs`、可选 NVIDIA、本地激活钩子。
-- `modules/nixos/features.nix` — `features.desktop.enable` 提示/查询开关；实际裁剪由 flake 的 `desktop` specialArg 完成。
+- `modules/nixos/features.nix` — `features.desktop.enable` / `features.audio.enable` 开关。
 - `modules/nixos/desktop-packages.nix` — 桌面 profile 的图形/办公软件包。
+- `modules/nixos/kmscon.nix` — headless 本地 TTY 的 kmscon + fontconfig 字体（desktop 不启用）。
 - `modules/nixos/default.nix` / `modules/home/default.nix` — base 与桌面模块聚合入口。
 - `modules/nixos/secrets.nix`、`modules/nixos/persist.nix`、`modules/nixos/data-disk.nix`、`modules/nixos/snapper.nix` — 核心基础设施。
 - `modules/home/persist.nix` — 用户级持久化唯一清单。

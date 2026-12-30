@@ -131,7 +131,9 @@ sudo ./scripts/install.sh -d /dev/sda --desktop
 
 ### 两阶段安装：默认无桌面，有桌面加参数
 
-headless 使用 `nixosConfigurations.nixos-headless`（约 10.8G 闭包）；桌面配置 `nixosConfigurations.nixos` 约 20.3G。安装脚本会把 profile 写入目标仓库的 `.install-profile`，重启后 `./build.sh` 默认沿用 headless。
+headless 使用 `nixosConfigurations.nixos-headless`（约 11.3G 闭包）；桌面配置 `nixosConfigurations.nixos` 约 20.3G。安装脚本会把 profile 写入目标仓库的 `.install-profile`，重启后 `./build.sh` 默认沿用 headless。
+
+headless 本地 TTY 使用 **kmscon + Maple Mono NF CN** 渲染字体（支持 CJK/Nerd Font）；通过 SSH 使用时字体仍由本地终端决定。
 
 headless 默认也加载 PipeWire/rtkit（pigma 播放需要）；纯服务器可在 `local.nix` 设置 `features.audio.enable = false`。
 

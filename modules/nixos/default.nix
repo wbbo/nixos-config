@@ -13,7 +13,9 @@
     ./locale.nix
     ./users.nix
     ./hardware.nix
+    ./fonts.nix
     ./sound.nix
+    ./kmscon.nix
     ./services.nix
     ./snapper.nix
     ./mihomo.nix
@@ -29,7 +31,6 @@
   ] ++ lib.optionals desktop [
     # 桌面 profile: 无桌面安装时不加载
     ./ime.nix
-    ./fonts.nix
     ./greetd.nix
     ./desktop.nix
     ./desktop-packages.nix
