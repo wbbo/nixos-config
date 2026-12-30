@@ -41,6 +41,8 @@
     # home.persistence 的 attr 名为持久化根路径 (不含家目录, 自动拼接)
     impermanence = {
       url = "github:nix-community/impermanence";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
     };
 
     # sops-nix —— 秘密管理 (age 加密, secrets 签入 git, 部署时主机密钥解密)
