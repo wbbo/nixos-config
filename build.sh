@@ -50,6 +50,13 @@ for _arg in "$@"; do
   esac
 done
 
+# build.sh 需要 root: 非 root 直接 re-exec sudo, 避免先做 adapt 再在最后的
+# nixos-rebuild 处因无 TTY/无 sudo 缓存失败。
+if [ "$(id -u)" != 0 ]; then
+  info "build.sh 需要 root, 通过 sudo 重新执行..."
+  exec sudo -- "$0" "$@"
+fi
+
 # ---- 环境感知分流: Live CD → 安装流程 ----
 # 判据 (两者任一即 Live): 根为 tmpfs (Live 内存盘) 或存在 /nix/.ro-store
 # (ISO squashfs 只读 store 层)。已装系统根为磁盘文件系统且无 overlay store,
