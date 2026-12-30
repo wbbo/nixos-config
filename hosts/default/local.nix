@@ -1,5 +1,5 @@
 # 本机定制: 主机名 / 用户名 (非机密, 纳入版本控制; 接收者改为自己的)
-{ lib, ... }:
+{ config, lib, pkgs, ... }:
 {
   hostName = "wbb";                 # 主机名
   mainUser = lib.mkForce "wbb";     # 用户名 (覆盖模板默认 user)
@@ -16,6 +16,37 @@
   # data 盘由 media-disk 独占，data-disk 只管理 data1/data2…，避免同一盘被
   # 两个服务重复挂载。
   dataDisk.labelPattern = "^data[1-9][0-9]*$";
+
+  # 构建产物属于可重建数据: 放进不参与 snapper 的 @persist/hot-cache,
+  # bind 到 code/aisam/build, 避免 15G build/out 进入 @persist 快照。
+  systemd.services.hot-cache-bind = {
+    description = "Bind build cache into ~/code/aisam/build";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "local-fs.target" "home-${config.mainUser}-code.mount" ];
+    partOf = [ "home-${config.mainUser}-code.mount" ];
+    path = [ pkgs.coreutils pkgs.util-linux ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      src=/persist/hot-cache/aisam-build
+      target=/home/${config.mainUser}/code/aisam/build
+      mkdir -p "$src" "$target"
+      chown ${config.mainUser}:${config.users.users.${config.mainUser}.group} "$src" "$target" || true
+
+      if mountpoint -q "$target" && \
+         [ "$(stat -c '%d:%i' "$src")" != "$(stat -c '%d:%i' "$target")" ]; then
+        while mountpoint -q "$target"; do
+          umount "$target" 2>/dev/null || break
+        done
+      fi
+      if ! mountpoint -q "$target"; then
+        mount --bind "$src" "$target"
+      fi
+    '';
+  };
+
 
   # 媒体/文档数据盘：Videos/Pictures/Downloads/Documents 落到 sda(label=data)；
   # 无 sda 时服务自动跳过，impermanence 回退 NVMe 的 /persist，单硬盘可用。
