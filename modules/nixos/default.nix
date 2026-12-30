@@ -30,6 +30,7 @@
     ./home-manager.nix
   ] ++ lib.optionals desktop [
     # 桌面 profile: 无桌面安装时不加载
+    ./desktop-hardware.nix
     ./ime.nix
     ./greetd.nix
     ./desktop.nix
