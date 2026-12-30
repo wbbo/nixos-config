@@ -68,6 +68,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `modules/nixos/default.nix` / `modules/home/default.nix` — base 与桌面模块聚合入口。
 - `modules/nixos/secrets.nix`、`modules/nixos/persist.nix`、`modules/nixos/data-disk.nix`、`modules/nixos/snapper.nix` — 核心基础设施。
 - `modules/home/persist.nix` — 用户级持久化唯一清单。
+- `modules/nixos/mihomo-ruleset.nix` — mihomo 本地规则集（固定 upstream rev，activation 从 Nix store 复制）。
 - `modules/home/programs/magpie.nix` — AI 工具异步安装/配置投影/S3 同步/监控链。
 - `build.sh`、`scripts/install.sh`、`scripts/adapt-hardware.sh`、`scripts/common.sh` — 构建与安装入口。
 - `README.md`、`doc/ai-coding.md`、`doc/fix-history.md`、`doc/wework.md` — 安装流程、工具链与历史踩坑；改相关模块前先读对应文档。

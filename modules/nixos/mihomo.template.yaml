@@ -31,6 +31,16 @@ proxy-groups:
   # GAME: 游戏进程走自建日/美节点（与 provider 订阅节点名保持一致）。
   - {name: GAME, filter: "(?i)(VISION_REALITY|XHTTP_REALITY|SNI_XHTTP_CDN)", type: url-test, url: "http://www.gstatic.com/generate_204", expected-status: 204, interval: 120, timeout: 5000, lazy: false, include-all: true}
 rules:
+  # =============== 无规则集兜底直连（不依赖远程/Nix 规则集）===============
+  # 保证 rule-providers 加载失败/缺失时，局域网与本机段不会落到 MATCH,PROXY。
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,local,DIRECT
+  - DOMAIN-SUFFIX,lan,DIRECT
+
   # =============== 本地/调试/管理域名（最高优先级）===============
   - DOMAIN-SUFFIX,nsfocus.com,DIRECT
   ## 代理 server 直连
@@ -169,10 +179,8 @@ rules:
   - MATCH,PROXY # 其他全部走代理
 # 规则集段由 activationScripts 按 mihomo.nix 的规则集清单生成 (envsubst 占位,
 # 规律: 本模板内任何带 $ 的变量文字都会被替换, 注释想提变量名必须去掉 $):
-# mihomo 的 rule-provider url 只支持单 string (不支持数组 fallback, 已实测 -t 拒绝),
-# 单域名 CDN 挂 + 本地缓存空会导致对应 RULE-SET 静默不存在、规则落空直落
-# MATCH,PROXY (LAN DIRECT 失效/全量进代理)。兜底靠激活期预拉 (三 CDN 轮流)
-# 铺满 /persist/var/lib/mihomo/ruleset 缓存, 之后 interval 内断网不影响已缓存规则。
+# file provider 直接使用 Nix store 中的本地 YAML 规则集; 首次安装/清空 persist
+# /无网/CDN 不可达时不需要下载，activation 也不再阻塞。
 rule-providers:
 $RULE_PROVIDERS
 # 不监听 :53 (2026-09-16 移除): 本机解析不经过监听 socket —— resolv.conf 里的

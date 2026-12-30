@@ -7,41 +7,30 @@
 # config.yaml 需包含 routing-mark: 255 避免 mihomo 自身流量被 TUN 劫持造成死循环
 { config, lib, pkgs, ... }:
 let
-  # 规则集清单 (单点维护): 模板 rule-providers 段与缓存预拉均由此生成 (见下)。
-  # mihomo 的 rule-provider url 只支持单 string (无数组 fallback, 实测 -t 拒绝),
-  # 单域名 CDN 挂且本地缓存空 → 对应 RULE-SET 静默不存在、规则落空直落
-  # MATCH,PROXY (LAN DIRECT 失效/全量进代理)。兜底: 激活期按 ruleSetUrls 三 CDN
-  # 轮流预拉本地缓存 (/persist/var/lib/mihomo/ruleset, BindPaths 持久), 缓存永不为
-  # 空; mihomo 启动后再按 interval 自身刷新。file 为 Loyalsoldier/clash-rules
-  # @release 分支的清单文件名。
+  # 本地规则集 (Nix store 固定版本): 首次安装/无网/CDN 不可达时 mihomo 立即有规则,
+  # activation 不做任何 curl 下载; 更新规则集需更新 rev 后 rebuild。
+  ruleset = pkgs.callPackage ./mihomo-ruleset.nix { };
+
+  # 规则集清单 (单点维护): 模板 rule-providers 段由此生成; file 使用 Nix store
+  # 中的本地 YAML payload (Upstream .txt 实际为 YAML)。
   ruleProviders = [
-    { name = "reject"; behavior = "domain"; file = "reject.txt"; }
-    { name = "icloud"; behavior = "domain"; file = "icloud.txt"; }
-    { name = "apple"; behavior = "domain"; file = "apple.txt"; }
-    { name = "google"; behavior = "domain"; file = "google.txt"; }
-    { name = "proxy"; behavior = "domain"; file = "proxy.txt"; }
-    { name = "direct"; behavior = "domain"; file = "direct.txt"; }
-    { name = "private"; behavior = "domain"; file = "private.txt"; }
-    { name = "gfw"; behavior = "domain"; file = "gfw.txt"; }
-    { name = "tld-not-cn"; behavior = "domain"; file = "tld-not-cn.txt"; }
-    { name = "telegramcidr"; behavior = "ipcidr"; file = "telegramcidr.txt"; }
-    { name = "cncidr"; behavior = "ipcidr"; file = "cncidr.txt"; }
-    { name = "lancidr"; behavior = "ipcidr"; file = "lancidr.txt"; }
-    { name = "applications"; behavior = "classical"; file = "applications.txt"; }
+    { name = "reject"; behavior = "domain"; file = "reject.yaml"; }
+    { name = "icloud"; behavior = "domain"; file = "icloud.yaml"; }
+    { name = "apple"; behavior = "domain"; file = "apple.yaml"; }
+    { name = "google"; behavior = "domain"; file = "google.yaml"; }
+    { name = "proxy"; behavior = "domain"; file = "proxy.yaml"; }
+    { name = "direct"; behavior = "domain"; file = "direct.yaml"; }
+    { name = "private"; behavior = "domain"; file = "private.yaml"; }
+    { name = "gfw"; behavior = "domain"; file = "gfw.yaml"; }
+    { name = "tld-not-cn"; behavior = "domain"; file = "tld-not-cn.yaml"; }
+    { name = "telegramcidr"; behavior = "ipcidr"; file = "telegramcidr.yaml"; }
+    { name = "cncidr"; behavior = "ipcidr"; file = "cncidr.yaml"; }
+    { name = "lancidr"; behavior = "ipcidr"; file = "lancidr.yaml"; }
+    { name = "applications"; behavior = "classical"; file = "applications.yaml"; }
   ];
-  # 同一 GitHub 内容的三个独立 CDN 域名 (jsdelivr cdn/fastly/gcore)
-  ruleSetUrls = p: [
-    "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/${p.file}"
-    "https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/${p.file}"
-    "https://gcore.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/${p.file}"
-  ];
-  # 模板 $RULE_PROVIDERS 占位: mihomo 段用主域名单 url, 缓存兜底在预拉
+  # 模板 $RULE_PROVIDERS 占位: file provider, 无 url/interval, 无网络下载。
   ruleProviderYaml = lib.concatMapStringsSep "\n"
-    (p: "  ${p.name}: {type: http, behavior: ${p.behavior}, url: \"${builtins.head (ruleSetUrls p)}\", path: ./ruleset/${p.name}.yaml, interval: 86400}")
-    ruleProviders;
-  # 激活期预拉调用行 (shell 引号内嵌 URL, 无特殊字符风险)
-  prefillCmds = lib.concatMapStrings
-    (p: "  prefill \"${p.name}.yaml\" ${lib.concatMapStringsSep " " (u: "'${u}'") (ruleSetUrls p)}\n")
+    (p: "  ${p.name}: {type: file, behavior: ${p.behavior}, path: ./ruleset/${p.file}}")
     ruleProviders;
 
   # WebUI 面板包 (本地托管, 经激活脚本链接到 /persist/var/lib/mihomo/ui)
@@ -88,47 +77,18 @@ in {
     # neededForUsers, 冷启动时 mihomo 的 secret 未就绪会回退占位。
     system.activationScripts.mihomo-config = lib.stringAfter [ "var" "setupSecrets" ] ''
       mkdir -p /run/mihomo
-      # 规则集缓存预拉: mihomo 的 rule-provider 只支持单 url (不支持数组
-      # fallback, 实测 -t 拒绝), 缓存为空的首次安装/清 persist 后若恰逢 CDN
-      # 不可达, 对应 RULE-SET 静默不存在 (规则落空直落 MATCH,PROXY)。
-      # 激活期先按三 CDN 轮流铺满缓存, 此后 interval 内断网也靠缓存续命;
-      # 失败留 marker 不重复试, 留给 mihomo 启动后自刷新。目录 0777: mihomo
-      # DynamicUser 刷新规则集时在目录内 rename 覆盖, 需要写权限 (动态 uid
-      # 无法静态 chown, 同父目录理由; 内容可重新下载非敏感)。
+      # 本地规则集从 Nix store 同步到持久缓存: 首次安装/清空 persist 时零网络;
+      # mihomo 的 SAFE_PATHS 只允许 -d 数据目录，不能直接读 /nix/store。
       RULESET_DIR=/persist/var/lib/mihomo/ruleset
       mkdir -p "$RULESET_DIR"
-      chmod 0777 "$RULESET_DIR"
-      prefill() {
-        local cache="$1"
-        local marker="$RULESET_DIR/.prefill-$1"
-        shift
-        [ -s "$RULESET_DIR/$cache" ] && { rm -f "$marker"; return 0; }
-        # marker 24h 内跳过 (CDN 全挂时避免每次激活耗 3×curl 超时); 超龄重试:
-        # 缓存被删后 mihomo 自下载也可能失败 (单 url 无镜像), 预拉需重拾
-        if [ -e "$marker" ]; then
-          local now mtime
-          now="$(${pkgs.coreutils}/bin/date +%s)"
-          mtime="$(${pkgs.coreutils}/bin/stat -c %Y "$marker" 2>/dev/null || echo 0)"
-          if [ "$mtime" -ge $((now - 86400)) ] 2>/dev/null; then
-            return 0
-          fi
-          rm -f "$marker"
-        fi
-        local url
-        for url in "$@"; do
-          # max-time 60: 最大清单 reject.txt 5MB+, 差网络下 ~200KB/s 需 ~25s
-          if ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 60 -fsSL "$url" -o "$RULESET_DIR/$cache.tmp" 2>/dev/null \
-              && [ -s "$RULESET_DIR/$cache.tmp" ]; then
-            ${pkgs.coreutils}/bin/mv -f "$RULESET_DIR/$cache.tmp" "$RULESET_DIR/$cache"
-            return 0
-          fi
-          rm -f "$RULESET_DIR/$cache.tmp"
-        done
-        touch "$marker"
-        echo "警告: 规则集 $cache 预拉失败 (三 CDN 均不可达), mihomo 启动后自动重试" >&2
-        return 1
-      }
-${prefillCmds}
+      chmod 0755 "$RULESET_DIR"
+      for name in \
+        apple applications cncidr direct gfw google icloud lancidr \
+        private proxy reject telegramcidr tld-not-cn; do
+        ${pkgs.coreutils}/bin/install -m644 \
+          "${ruleset}/$name.yaml" "$RULESET_DIR/$name.yaml"
+      done
+
       # secret 缺失时用占位(分发模板可构建), 正式机由 sops 提供
       # mihomo API secret 复用主用户密码; 该 secret 是 neededForUsers,
       # 实际位于 /run/secrets-for-users/ (经 sops.secrets...path 引用, 早于 users 段就绪)
@@ -144,8 +104,7 @@ ${prefillCmds}
         echo "mihomo-subscription-url 为空或缺失, 使用占位订阅" >&2
         PROVIDERS='  provider1: {url: "https://YOUR-PROVIDER/SUBSCRIBE?token=REPLACE_ME", type: http, interval: 14400}'
       fi
-      # 规则集段由 Nix 侧 ruleProviders 清单生成 (模板 $RULE_PROVIDERS 占位),
-      # 与预拉同源单点维护
+      # 本地规则集由 Nix 侧 ruleProviders 清单生成 (模板 $RULE_PROVIDERS 占位)
       RULE_PROVIDERS='${ruleProviderYaml}'
       export API_SECRET PROVIDERS RULE_PROVIDERS
       ${pkgs.envsubst}/bin/envsubst '$API_SECRET $PROVIDERS $RULE_PROVIDERS' < ${./mihomo.template.yaml} > /run/mihomo/config.yaml
@@ -222,7 +181,7 @@ ${prefillCmds}
       ProcSubset = lib.mkForce "all";
       # 状态数据持久化: 模块 ExecStart 用 -d /var/lib/private/mihomo (DynamicUser 的
       # StateDirectory 位于 /var/lib/private/<name>), 直接映射 /persist/var/lib/mihomo
-      # 到该路径 (结构一致, 零概念转换); ruleset 缓存/cache.db/ui 相对 -d 解析,
+      # 到该路径 (结构一致, 零概念转换); cache.db/ui 相对 -d 解析,
       # 经 BindPaths 落持久层。
       BindPaths = [
         "/persist/var/lib/mihomo:/var/lib/private/mihomo"
@@ -240,11 +199,11 @@ ${prefillCmds}
     # systemd 会在服务启动时 chown 到动态 uid (StateDirectory 机制)
     #
     # 注意: BindPaths 把此目录绑定到服务内 /var/lib/mihomo, mihomo 需写入
-    # cache.db/ruleset 缓存。DynamicUser 的 uid 动态, 无法用静态属主,
+    # cache.db。DynamicUser 的 uid 动态, 无法用静态属主,
     # 且 StateDirectory 机制只 chown /var/lib/mihomo(宿主) 而不 chown 本目录,
-    # 故用 0777 (目录仅存可重新下载的规则集缓存/订阅缓存, 非敏感)。
+    # 故用 0777 (目录仅存 cache.db/订阅缓存, 非敏感; 规则集已 Nix store 本地化)。
     # GEOIP/GEOSITE 数据库不再需要: 规则集化 (RULE-SET cncidr/private 等替代
-    # GEOIP 规则), 零 geo 文件依赖, 启动不联网下载 (见 mihomo.template.yaml)。
+    # GEOIP 规则), 零 geo 文件依赖，零规则集下载依赖 (见 mihomo.template.yaml)。
     systemd.tmpfiles.rules = [
       "d /persist/var/lib/mihomo 0777 root root - -"
     ];
