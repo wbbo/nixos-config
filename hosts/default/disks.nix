@@ -49,13 +49,6 @@
                   # 直接 disko (不走 install.sh) 时同样有效。
                   swap.swapfile.size = "4G";
                 };
-                # 热数据子卷: code/.codex 的 bind 源, 嵌套在 @persist 下但不进入
-                # @persist 的 snapper 快照; fileSystems."/persist/hot/data" 依赖它。
-                # 必须由 disko 声明, 否则全新安装时 neededForBoot 的 mount 会失败。
-                "@persist/hot-data" = {
-                  mountpoint = null;
-                  mountOptions = [ "noatime" "compress=zstd:3" ];
-                };
                 # 快照存储: @persist 的嵌套子卷 .snapshots (btrfs-assistant.nix 头注释):
                 # snapper 的非顶层布局需要它以 /persist/.snapshots 下 ".snapshots" 结尾命名,
                 # 嵌套布局可被 btrfs-assistant 自动推断 restore 目标, 无需手工映射。

@@ -6,7 +6,8 @@
 # 多硬盘场景: 可改 label 选择另一块数据盘; 目录列表在 local.nix 配置。
 #
 # 与 data-disk.nix 的分工:
-#   - data-disk.nix 的 mountRoot 已指向 /persist/hot，承载 code/.codex；
+#   - media-disk.nix 独占 label=data，挂载媒体目录；
+#     data-disk.nix 只管理 data1/data2… 通用盘，避免同一盘重复挂载。
 #   - 本模块独立挂载 label=data 到 /persist/extra/data，承载媒体/文档，互不遮蔽。
 #
 # === 叠挂的成因与处理 (2026-12-29 实测) ===
@@ -19,8 +20,8 @@
 # 处理: 本脚本用 stat 的 dev:ino 判同目录（src 与 dst 指向同一目录就跳过）
 # 而不是 mountpoint -q，并用 drop_dup 把完全相同的顶层抖掉；impermanence
 # 生成的 unit 不在本仓可控范围，单次 switch 仍可能新增一层，但不会无限累积。
-# 注: 不用 findmnt 比对 SOURCE —— 源在 @persist/hot-data 这类
-# “挂载根不为 /” 的子卷上时，device[/root] 会带上前缀，字串比较必然不等。
+# 注: 不用 findmnt 比对 SOURCE —— 源在 @persist 这类“挂载根不为 /”的
+# 子卷上时，device[/root] 会带上前缀，字串比较必然不等。
 { config, lib, pkgs, ... }:
 
 let
