@@ -1,6 +1,9 @@
 # 媒体/文档数据盘：把 Videos、Pictures、Downloads、Documents 等低频大目录
 # bind 到第二块盘（默认 label=data，挂到 /persist/extra/data）。
 #
+# 挂载与家目录 bind 的公共实现见 ./lib/disk-helpers.nix；本模块只负责
+# mediaDisk 选项与 systemd 单元编排。
+#
 # 单硬盘场景: 盘不存在时服务直接退出, 不产生 failed 单元; impermanence 仍然
 # 从 /persist（NVMe）bind 这些目录, 功能不受影响。
 # 多硬盘场景: 可改 label 选择另一块数据盘; 目录列表在 local.nix 配置。
@@ -32,76 +35,23 @@ let
   utils = import (pkgs.path + "/nixos/lib/utils.nix") { inherit lib config pkgs; };
   dirMountUnits = map (dir: "${utils.escapeSystemdPath "${homeDir}/${dir}"}.mount") cfg.dirs;
 
-  mountScript = pkgs.writeShellScript "media-disk-mount" ''
-    set -u
-    ROOT=${lib.escapeShellArg cfg.mountRoot}
-    LABEL=${lib.escapeShellArg cfg.label}
-    ${pkgs.coreutils}/bin/mkdir -p "$ROOT"
-    ${pkgs.systemd}/bin/udevadm settle --timeout=10 || true
-    link="/dev/disk/by-label/$LABEL"
-    [ -e "$link" ] || exit 0
-    dev="$(${pkgs.coreutils}/bin/readlink -f "$link")"
-    [ -n "$dev" ] && [ "$dev" != "$link" ] || exit 0
-    [ "$(${pkgs.util-linux}/bin/blkid -s TYPE -o value "$dev" 2>/dev/null)" = "btrfs" ] || exit 0
-    target="$ROOT/$LABEL"
-    if ! ${pkgs.util-linux}/bin/mountpoint -q "$target"; then
-      ${pkgs.coreutils}/bin/mkdir -p "$target"
-      ${pkgs.util-linux}/bin/mount -t btrfs -o compress=zstd:3,noatime "$dev" "$target" || exit 0
-      ${pkgs.coreutils}/bin/chown ${owner}:${userGroup} "$target" || true
-    fi
-    exit 0
-  '';
+  helpers = import ./lib/disk-helpers.nix { inherit lib pkgs; };
 
-  bindScript = pkgs.writeShellScript "media-dir-binds" (
-    ''
-      set -u
-      ROOT=${lib.escapeShellArg cfg.mountRoot}
-      LABEL=${lib.escapeShellArg cfg.label}
-      disk="$ROOT/$LABEL"
-      if ! ${pkgs.util-linux}/bin/mountpoint -q "$disk"; then
-        exit 0
-      fi
+  mountScript = helpers.mountScript {
+    name = "media-disk-mount";
+    root = cfg.mountRoot;
+    inherit owner userGroup;
+    label = cfg.label;
+  };
 
-      # 幂等 + 去重。（详见文件头“叠挂”说明）
-      # mountpoint -q 只回答“挂没挂”，回答不了“挂的是不是同一个目录”，因此同源
-      # 重跑（每次 nixos-rebuild switch 都会重启相关的 .mount 单元）就会多叠一层。
-      exec 9>/run/media-dir-binds.lock
-      ${pkgs.util-linux}/bin/flock -n 9 || exit 0
-      top() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -1; }
-      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | ${pkgs.gawk}/bin/awk '{a[NR]=$0} END { if (NR >= 2) print a[NR-1] }'; }
-      drop_dup() {
-        # 只删“完全相同的相邻两层”（device[/root] 字串相等），不同源不动
-        while [ -n "$(second "$1")" ] && [ "$(top "$1")" = "$(second "$1")" ]; do
-          ${pkgs.util-linux}/bin/umount "$1" 2>/dev/null || break
-        done
-      }
-      ensure_bind() {
-        [ -d "$1" ] && [ -d "$2" ] || return 0
-        if [ "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$1" 2>/dev/null)" = \
-             "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$2" 2>/dev/null)" ]; then
-          drop_dup "$2"
-          return 0
-        fi
-        ${pkgs.util-linux}/bin/mount --bind "$1" "$2" || true
-      }
-    ''
-    + lib.concatStringsSep "\n" (
-      map (dir: ''
-        src="$disk/home/${owner}/"${lib.escapeShellArg dir}
-        dst="/persist/home/${owner}/"${lib.escapeShellArg dir}
-        for p in "$src" "$dst"; do
-          if [ ! -d "$p" ]; then
-            ${pkgs.coreutils}/bin/mkdir -p "$p"
-            ${pkgs.coreutils}/bin/chown ${owner}:${userGroup} "$p" || true
-          fi
-        done
-        ensure_bind "$src" "$dst"
-      '') cfg.dirs
-    )
-    + ''
-      exit 0
-    ''
-  );
+  bindScript = helpers.bindScript {
+    name = "media-dir-binds";
+    root = cfg.mountRoot;
+    lock = "/run/media-dir-binds.lock";
+    inherit owner userGroup;
+    binds = map (dir: { inherit dir; label = cfg.label; }) cfg.dirs;
+  };
+
 in
 {
   options.mediaDisk = {

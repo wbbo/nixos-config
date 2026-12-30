@@ -1,5 +1,8 @@
 # 额外数据盘（多盘扩展 / 动态接入）—— 统一挂在 /persist 下的扩展目录
 #
+# 挂载与家目录 bind 的公共实现见 ./lib/disk-helpers.nix；本模块只负责
+# dataDisk 选项与 systemd 单元编排。
+#
 # === 为什么不是把额外盘直接挂到 /persist 本身 ===
 # /persist 是系统盘 btrfs 的 @persist 子卷：disko 声明、neededForBoot = true、
 # impermanence 的持久化根、snapper 的 SUBVOLUME（/persist/.snapshots）、
@@ -64,84 +67,23 @@ let
     lib.attrNames cfg.dirs
   );
 
-  mountScript = pkgs.writeShellScript "extra-disks-mount" ''
-    set -u
-    ROOT=${lib.escapeShellArg cfg.mountRoot}
-    mkdir -p "$ROOT"
-    # 冷启动时 /dev/disk/by-label 可能还没建好，最多等 10s（不等待"某块盘"出现，
-    # 所以缺盘时不会拖延启动）。
-    ${pkgs.systemd}/bin/udevadm settle --timeout=10 || true
-    for link in /dev/disk/by-label/*; do
-      [ -e "$link" ] || continue
-      label="''${link##*/}"
-      [[ "$label" =~ ${cfg.labelPattern} ]] || continue
-      dev="$(${pkgs.coreutils}/bin/readlink -f "$link")"
-      [ -n "$dev" ] && [ "$dev" != "$link" ] || continue
-      [ "$(${pkgs.util-linux}/bin/blkid -s TYPE -o value "$dev" 2>/dev/null)" = "btrfs" ] || continue
-      target="$ROOT/$label"
-      ${pkgs.util-linux}/bin/mountpoint -q "$target" && continue
-      ${pkgs.util-linux}/bin/findmnt -n "$dev" >/dev/null 2>&1 && continue
-      mkdir -p "$target"
-      if ${pkgs.util-linux}/bin/mount -t btrfs -o compress=zstd:3,noatime "$dev" "$target"; then
-        chown ${owner}:${userGroup} "$target" || true
-      fi
-    done
-    exit 0
-  '';
+  helpers = import ./lib/disk-helpers.nix { inherit lib pkgs; };
 
-  dirBindScript = pkgs.writeShellScript "extra-dir-binds" (
-    ''
-      set -u
-      ROOT=${lib.escapeShellArg cfg.mountRoot}
+  mountScript = helpers.mountScript {
+    name = "extra-disks-mount";
+    root = cfg.mountRoot;
+    inherit owner userGroup;
+    pattern = cfg.labelPattern;
+  };
 
-      # 幂等 + 去重：mountpoint -q 只回答“挂没挂”，回答不了“挂的是不是同一个目录”，
-      # 同源重跑（每次 nixos-rebuild switch 会重启相关 .mount 单元，外加 hotplug path）
-      # 就会多叠一层 -> umount 要多次、findmnt 噪声大。改用 stat 的 dev:ino 判同目录。
-      exec 9>/run/extra-dir-binds.lock
-      ${pkgs.util-linux}/bin/flock -n 9 || exit 0
-      top() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | tail -1; }
-      second() { ${pkgs.util-linux}/bin/findmnt -M "$1" -no SOURCE 2>/dev/null | ${pkgs.gawk}/bin/awk '{a[NR]=$0} END { if (NR >= 2) print a[NR-1] }'; }
-      drop_dup() {
-        while [ -n "$(second "$1")" ] && [ "$(top "$1")" = "$(second "$1")" ]; do
-          ${pkgs.util-linux}/bin/umount "$1" 2>/dev/null || break
-        done
-      }
-      ensure_bind() {
-        [ -d "$1" ] && [ -d "$2" ] || return 0
-        if [ "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$1" 2>/dev/null)" = \
-             "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$2" 2>/dev/null)" ]; then
-          drop_dup "$2"
-          return 0
-        fi
-        ${pkgs.util-linux}/bin/mount --bind "$1" "$2" || true
-      }
-    ''
-    + lib.concatStringsSep "\n" (
-      lib.mapAttrsToList (
-        dir: label:
-        let
-          rel = lib.escapeShellArg "${homeDir}/${dir}";
-        in
-        ''
-          disk="$ROOT"/${lib.escapeShellArg label}
-          if ${pkgs.util-linux}/bin/mountpoint -q "$disk"; then
-            src="$disk"${rel}
-            dst="/persist"${rel}
-            for p in "$src" "$dst"; do
-              if [ ! -d "$p" ]; then
-                mkdir -p "$p"
-                chown ${owner}:${userGroup} "$p" || true
-              fi
-            done
-            ensure_bind "$src" "$dst"
-          fi
-        ''
-      ) cfg.dirs
-    )
-    + ''
-      exit 0
-    ''
-  );
+  dirBindScript = helpers.bindScript {
+    name = "extra-dir-binds";
+    root = cfg.mountRoot;
+    lock = "/run/extra-dir-binds.lock";
+    inherit owner userGroup;
+    binds = lib.mapAttrsToList (dir: label: { inherit dir label; }) cfg.dirs;
+  };
+
 in
 {
   options.dataDisk = {
