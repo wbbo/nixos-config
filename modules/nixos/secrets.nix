@@ -137,22 +137,24 @@
     };
   };
 
-  # ssh-id-ed25519-pub 注入 root 与 mainUser 的 ~/.ssh/authorized_keys
-  # (append 语义: 已有内容一律保留, 键已存在则跳过 —— 激活每次开机都跑,
-  #  无去重会反复堆积重复行)。/root 位于 tmpfs/临时根, 每次开机由本钩子
-  #  再生, 与 secrets 的声明式自愈语义一致。secret 缺失 (首装未初始化) 静默跳过。
+  # ssh-id-ed25519-pub 只注入 mainUser 的 ~/.ssh/authorized_keys。
+  # root SSH 已由 services.nix 的 PermitRootLogin="no" 关闭，不再把用户 key
+  # 注入 /root；激活时顺手移除历史上由本机制加入 root 的当前 key（迁移）。
+  # secret 缺失 (首装未初始化) 静默跳过。
   system.activationScripts.ssh-authorized-keys =
     lib.stringAfter [ "users" "var" "setupSecrets" ] ''
       PUB="$(${pkgs.coreutils}/bin/cat /run/secrets/ssh-id-ed25519-pub 2>/dev/null || true)"
       if [ -n "$PUB" ]; then
-        # root (属主 root:root; /root 每次开机再生)
-        ${pkgs.coreutils}/bin/mkdir -p /root/.ssh
-        ${pkgs.coreutils}/bin/chmod 700 /root/.ssh
-        ${pkgs.coreutils}/bin/touch /root/.ssh/authorized_keys
-        ${pkgs.coreutils}/bin/chmod 600 /root/.ssh/authorized_keys
-        # grep 在 gnugrep 而非 coreutils (路径写错 = 命令 127 = 去重失效反复追加, 实测)
-        ${pkgs.gnugrep}/bin/grep -qxF -e "$PUB" /root/.ssh/authorized_keys \
-          || ${pkgs.coreutils}/bin/echo "$PUB" >> /root/.ssh/authorized_keys
+        # 迁移清理: 旧版本把同一把 key 注入 root；只删除当前 secret 对应的行，
+        # 保留 root authorized_keys 里其它人工添加的 key。
+        if [ -f /root/.ssh/authorized_keys ]; then
+          ROOT_TMP="$(${pkgs.coreutils}/bin/mktemp)"
+          ${pkgs.gnugrep}/bin/grep -vxF -e "$PUB" /root/.ssh/authorized_keys > "$ROOT_TMP" || true
+          ${pkgs.coreutils}/bin/cat "$ROOT_TMP" > /root/.ssh/authorized_keys
+          ${pkgs.coreutils}/bin/rm -f "$ROOT_TMP"
+          ${pkgs.coreutils}/bin/chmod 600 /root/.ssh/authorized_keys
+        fi
+
         # mainUser (属主 mainUser; HM ssh-identity 钩子仅管 id_ed25519, 不碰此文件)
         U_HOME="$(${pkgs.getent}/bin/getent passwd ${config.mainUser} | ${pkgs.coreutils}/bin/cut -d: -f6)"
         if [ -n "$U_HOME" ] && [ -d "$U_HOME" ]; then

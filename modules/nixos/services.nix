@@ -20,13 +20,14 @@ in
   # (全局放行), 让 networking.nix 的来源白名单形同虚设 —— 实测 firewall-start
   # 里两条 --dport 22 并存才抓到。必须显式关。
   services.openssh.openFirewall = false;
-  # 仅密钥认证: 22 端口按 networking.nix 的白名单仅对固定管理机开放, 密码
-  # 爆破面归零。authorized_keys 由 secrets.nix 的激活钩子声明式自愈 (sops
-  # ssh-id-ed25519-pub 注入 root+mainUser, 指纹与本机私钥一致), 锁密码不影响
-  # 自用。2026-09-20 前实测 sshd_config 为 PasswordAuthentication yes。
+  # 仅密钥认证, 且禁止 root SSH 登录: 22 端口按 networking.nix 的
+  # allowedTCPPorts 开放, 但 root 只能走本地控制台/Live ISO 恢复。
+  # 不把主用户的 ssh-id-ed25519-pub 注入 root authorized_keys，避免用户 key
+  # 泄露后直接获得 root 远程登录能力。
   services.openssh.settings = {
     PasswordAuthentication = false;
     KbdInteractiveAuthentication = false;
+    PermitRootLogin = "no";
   };
 
   # 临时密码登录开关: sshd 配置为首次匹配生效 —— 全局 no 先设置, Match 组内
