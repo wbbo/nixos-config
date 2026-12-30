@@ -290,6 +290,14 @@ in
           src=/persist/home/${config.mainUser}/.var/app/com.usebottles.bottles
           mkdir -p "$src"
         fi
+        if mountpoint -q "$target" && \
+           [ "$(stat -c '%d:%i' "$src")" != "$(stat -c '%d:%i' "$target")" ]; then
+          # 热插拔后源从 /persist 切到 data 盘（或相反）: 先卸掉旧 bind，
+          # 否则 mountpoint -q 为真会一直沿用旧源。
+          while mountpoint -q "$target"; do
+            umount "$target" 2>/dev/null || break
+          done
+        fi
         if ! mountpoint -q "$target"; then
           mount --bind "$src" "$target"
         fi
