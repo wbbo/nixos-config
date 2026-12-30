@@ -39,6 +39,8 @@
       screen = "4k";             # 当前显示器 3840x2160
     };
     efi.canTouchEfiVariables = false;
-    timeout = 3;
+    # 3s 菜单等待在本地启动链里约多 2s; 1s 足够按方向键/ESC,
+    # 默认仍可用 grubenv saved_entry 选择上次系统。
+    timeout = 1;
   };
 }
