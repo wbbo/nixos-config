@@ -41,6 +41,8 @@ token 用在三处（一份凭据、填一次 secrets）：
 
 > **适用**：新机或重装，从空盘安装 NixOS。**要求**：EFI 启动、建议内存 8G+（不足自动创建 zram）；**目标磁盘会被整盘清空**。U 盘启动 NixOS 26.11 Live ISO、联网并打开终端。
 >
+> **架构限制**：当前 `flake.nix` 的 `system` 固定为 `x86_64-linux`。`hardware-configuration.nix` 中的“ARM 自动适配”是历史说明，实际不会自动生成 aarch64 输出；ARM 需要自行增加 `nixosConfigurations` 和硬件配置，`adapt-hardware.sh` 会拒绝非 x86_64 平台。
+>
 > 安装脚本自动完成：disko 分区格式化 → 硬件适配（内核模块/hostPlatform/swapfile）→ token 自动解密 → host key 固化 → `nixos-install`。按下面 6 步走即可。
 
 **第 1 步 · 克隆你的 fork**
@@ -294,7 +296,7 @@ nixos-config/
   - `@swap` → `/swap`（swapfile 大小按内存自适应，不压缩）
 - 常驻挂载 FS 顶层（`subvolid=5`）至 `/mnt/btrfs-root`，供快照工具枚举子卷树。
 
-`resume_offset` 由 `scripts/adapt-hardware.sh` 构建前探测并注入 `boot.nix`（构建后还原），`hibernate-now` 每次休眠前也会动态探测；换盘/换内存后 rebuild 自动跟随。swapfile 大小同样由适配脚本按内存重写为与内存等大（上取整）。
+`resume_offset` 由 `scripts/adapt-hardware.sh` 构建前探测并注入 `boot.nix`（构建后还原），`hibernate-now` 每次休眠前也会动态探测；换盘/换内存后 rebuild 自动跟随。swapfile 大小同样由适配脚本按内存重写为与内存等大（上取整）。仓库默认值为 16G，直接 `disko` 或绕过 `build.sh` 的 `nixos-rebuild` 不会自动重建 swapfile；`hibernate-now` 会在交换空间小于内存时直接拒绝休眠并提示运行 `./build.sh`。
 
 **额外数据盘**不写进 `disks.nix`（安装时会被一并格式化），由 `modules/nixos/data-disk.nix` 管理：独立 btrfs 盘按 `LABEL=data*` 寻址，启动时自动挂到 `/persist/extra/<LABEL>`（无盘零等待跳过）；新增盘 `mkfs.btrfs -L data2 /dev/sdX1` 即动态接入；`dataDisk.dirs = { "code" = "data"; }` 可把持久化家目录迁到数据盘（不再受 snapper 快照保护）。
 

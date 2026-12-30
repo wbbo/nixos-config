@@ -39,8 +39,13 @@ fi
 adapt_backup
 
 # ---- 1. hostPlatform: nix 内建 currentSystem (标准平台名, 免 uname 映射) ----
-# 不能省略该行: nixpkgs 的 hostPlatform 无默认值, 未设置会直接 throw
+# 不能省略该行: nixpkgs 的 hostPlatform 无默认值, 未设置会直接 throw。
+# 注意: 当前 flake.nix 只声明 x86_64-linux；这里读取 currentSystem 只能生成
+# hostPlatform，不能自动增加 ARM 的 flake output，因此非 x86_64 直接失败。
 HOST_PLATFORM="$(nix-instantiate --eval --raw --expr 'builtins.currentSystem' 2>/dev/null)"
+if [ "$HOST_PLATFORM" != "x86_64-linux" ]; then
+  die "当前 flake.nix 仅支持 x86_64-linux (hostPlatform=${HOST_PLATFORM:-未知}); ARM 需先增加 aarch64-linux 的 nixosConfigurations 与硬件配置"
+fi
 
 # ---- 2. swapfile 大小: 与内存等大 (上取整) —— 休眠要求 swap ≥ 内存 ----
 MEM_MB=$(grep MemTotal /proc/meminfo | awk '{print int($2/1024)}' 2>/dev/null || echo 4096)

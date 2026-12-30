@@ -17,7 +17,7 @@ let
   # 用法: sudo hibernate-now (sudoers 已放行 mainUser 免密)。
   hibernateNow = pkgs.writeShellApplication {
     name = "hibernate-now";
-    runtimeInputs = [ pkgs.btrfs-progs pkgs.util-linux pkgs.niri ];
+    runtimeInputs = [ pkgs.btrfs-progs pkgs.coreutils pkgs.gawk pkgs.util-linux pkgs.niri ];
     text = ''
       set -euo pipefail
 
@@ -42,6 +42,17 @@ let
       TMP="$(mktemp -d)"
       trap 'umount "$TMP" 2>/dev/null; rmdir "$TMP"' EXIT
       mount -t btrfs -o subvol=@swap,noatime "$DEVICE" "$TMP"
+
+      # 休眠镜像至少要能装下内存；仓库默认值和直接 nixos-rebuild 都可能
+      # 留下小于内存的 swapfile（尤其换内存后）。这里在真正写入内核前
+      # 硬失败，避免写一半才因空间不足丢失会话。清理动作由 EXIT trap 完成。
+      MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+      SWAP_BYTES=$(stat -c %s "$TMP/swapfile")
+      if [ $((SWAP_BYTES / 1024)) -lt "$MEM_KB" ]; then
+        echo "hibernate-now: swapfile $((SWAP_BYTES / 1024 / 1024))G < RAM $((MEM_KB / 1024))G; 先运行 ./build.sh 调整 swapfile" >&2
+        exit 1
+      fi
+
       OFFSET=$(btrfs inspect-internal map-swapfile -r "$TMP/swapfile")
 
       if [ -z "$OFFSET" ] || [ "$OFFSET" -le 0 ] 2>/dev/null; then

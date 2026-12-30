@@ -44,10 +44,11 @@
                 "@swap" = {
                   mountpoint = "/swap";
                   mountOptions = [ "noatime" ];
-                  # swapfile 大小: install.sh 安装时按内存重写为与内存等大
-                  # (上取整; 休眠要求 swap ≥ 内存)。此值为分发默认,
-                  # 直接 disko (不走 install.sh) 时同样有效。
-                  swap.swapfile.size = "4G";
+                  # swapfile 大小: install.sh/build.sh 按实际内存重写为与内存等大
+                  # (上取整; 休眠要求 swap ≥ 内存)。这里的 16G 是未走适配脚本
+                  # 时的保守默认，避免旧的 4G 默认在直接 disko/rebuild 时导致
+                  # 休眠镜像写不下；内存大于 16G 仍应由 build.sh 适配。
+                  swap.swapfile.size = "16G";
                 };
                 # 热缓存子卷: 构建产物等可重建数据, 不进入 @persist 快照;
                 # 通过 hot-cache-bind 服务 bind 到 ~/code/aisam/build。
