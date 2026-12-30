@@ -23,8 +23,6 @@
           $out/lib/nautilus/extensions-4/libnautilus-python.so
       '';
     }))
-    yazi
-
     ### 图像查看
     imv
   ];

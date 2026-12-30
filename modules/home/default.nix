@@ -10,6 +10,7 @@
     ./programs/ssh.nix
     ./programs/neovim.nix
     ./programs/magpie.nix
+    ./programs/pigma.nix
     ./programs/java.nix
     ./programs/go.nix
     ./programs/rust.nix
@@ -32,7 +33,6 @@
     ./programs/winc.nix
     ./programs/udiskie.nix
     ./programs/scratchpad.nix
-    ./programs/pigma.nix
     ./programs/lutris.nix
     ./programs/hmcl.nix
     ./programs/nautilus.nix

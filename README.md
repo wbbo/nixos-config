@@ -131,7 +131,7 @@ sudo ./scripts/install.sh -d /dev/sda --desktop
 
 ### 两阶段安装：默认无桌面，有桌面加参数
 
-headless 使用 `nixosConfigurations.nixos-headless`（约 10.6G 闭包）；桌面配置 `nixosConfigurations.nixos` 约 20.3G。安装脚本会把 profile 写入目标仓库的 `.install-profile`，重启后 `./build.sh` 默认沿用 headless。
+headless 使用 `nixosConfigurations.nixos-headless`（约 10.8G 闭包）；桌面配置 `nixosConfigurations.nixos` 约 20.3G。安装脚本会把 profile 写入目标仓库的 `.install-profile`，重启后 `./build.sh` 默认沿用 headless。
 
 需要启用桌面时：
 

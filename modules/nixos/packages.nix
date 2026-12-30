@@ -42,6 +42,7 @@
     ffmpeg-full
     starship
     cmatrix
+    yazi                         # TUI 文件管理器
 
     # 无线 / 网络诊断
     iw
