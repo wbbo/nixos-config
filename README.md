@@ -123,6 +123,29 @@ sudo ./scripts/install.sh -d /dev/sda   # -d 换成目标磁盘，如 /dev/sdb
 >
 > 不要在不了解资源影响时强制 `INSTALL_ENGINE=disko`；它会在 Live tmpfs store 中构建约 20G 系统闭包。
 
+### 两阶段安装：先无桌面，再有桌面
+
+首装可先装最小系统（无 Niri/greetd/桌面软件包），降低下载和构建量：
+
+```bash
+sudo INSTALL_PROFILE=headless ./scripts/install.sh -d /dev/sda
+```
+
+headless 使用 `nixosConfigurations.nixos-headless`（约 10.6G 闭包）；当前桌面配置约 20.3G。重启后可继续用 headless：
+
+```bash
+sudo nixos-rebuild switch --flake .#nixos-headless
+```
+
+准备启用桌面时：
+
+```bash
+cd ~/code/nixos-config
+./build.sh
+```
+
+`./build.sh` 默认切换到 `nixosConfigurations.nixos`，加载 Niri/Noctalia/greetd 和桌面软件包。`INSTALL_PROFILE` 只影响首次安装，之后由选择的 flake 配置决定。
+
 > 安装脚本会在清盘前预检 `mainUser` 和完整 `secrets.yaml`；host key 不匹配或关键字段未填写会直接中止，不会先清盘再失败。
 
 > ✅ 末尾输出 `安装完成!` + `SSH host key 已固化到目标系统` 即成功。

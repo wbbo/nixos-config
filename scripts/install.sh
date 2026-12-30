@@ -22,6 +22,14 @@ case "$INSTALL_ENGINE" in auto|classic|disko) ;; *) echo "INSTALL_ENGINE 须为 
 HOST_NAME="$(host_name)"
 HOST_DIR="$(host_dir)"
 
+# 安装 profile: desktop (默认) / headless
+INSTALL_PROFILE="${INSTALL_PROFILE:-desktop}"
+case "$INSTALL_PROFILE" in
+  desktop) CONFIG_NAME="$HOST_NAME" ;;
+  headless) CONFIG_NAME="${HOST_NAME}-headless" ;;
+  *) die "INSTALL_PROFILE 须为 desktop 或 headless" ;;
+esac
+
 # mainUser / local.nix 预检必须在 disko 清盘之前完成:
 # 旧流程在 nixos-install 之后才解析, 配错用户名会在已经清盘后才失败。
 LOCAL_NIX="hosts/${HOST_DIR}/local.nix"
@@ -497,7 +505,7 @@ if [ "$INSTALL_ENGINE" = disko ]; then
 
   DISKO_INSTALL_ARGS=(
     --mode format
-    --flake "$SCRIPT_DIR#${HOST_NAME}"
+    --flake "$SCRIPT_DIR#${CONFIG_NAME}"
     --disk main "$REAL_DISK"
     --mount-point /mnt
     --extra-files "$SCRIPT_DIR" "/persist/home/${MAIN_USER}/code/nixos-config"
@@ -759,7 +767,7 @@ store_drain
 # 成功即闭包入目标盘 store (--print-out-paths 输出即真实路径, 直接可见)。
 if retry "预构建系统闭包" nix --extra-experimental-features "nix-command flakes" \
     build --store "$NIX_CONN" \
-    ".#nixosConfigurations.${HOST_NAME}.config.system.build.toplevel" \
+    ".#nixosConfigurations.${CONFIG_NAME}.config.system.build.toplevel" \
     --no-link --print-out-paths; then
   info "系统闭包预构建完成, nixos-install 转增量复制 (内存峰值已分离)"
 else
@@ -780,7 +788,7 @@ fi
 # 甄别: 语法/求值错误重试无意义, 直接失败; daemon 挂/断连/网络类才值得重试。
 # profile 是 chroot 绝对 symlink (断链语义, 见下方强校验注释), 用 readlink 判。
 nixos_install_once() {
-  if nixos-install --flake ".#${HOST_NAME}" --no-channel-copy --no-root-password; then
+  if nixos-install --flake ".#${CONFIG_NAME}" --no-channel-copy --no-root-password; then
     return 0
   fi
   if [ -e /mnt/etc/NIXOS ] || [ -n "$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null)" ]; then

@@ -66,6 +66,16 @@
     hostDir = "default";
     # 目标系统架构 (packages / nixosConfigurations 复用)
     system = "x86_64-linux";
+    mkNixos = desktop: extraModules: nixpkgs.lib.nixosSystem {
+      system = system;
+      specialArgs = {
+        inherit inputs;
+        # hostName 经 specialArgs 下发到各模块 (networking.nix 等引用)
+        hostName = hostName;
+        inherit desktop;
+      };
+      modules = [ ./hosts/${hostDir}/configuration.nix ] ++ extraModules;
+    };
   in {
     packages.${system} = {
       # 导出 disko 包: install.sh 用 `nix run .#disko` 做分区 (锁定版本, 避免拉 master 触发 403)
@@ -74,16 +84,11 @@
       disko-install = inputs.disko.packages.${system}.disko-install;
     };
 
-    nixosConfigurations.${hostName} = nixpkgs.lib.nixosSystem {
-      system = system;
-      specialArgs = {
-        inherit inputs;
-        # hostName 经 specialArgs 下发到各模块 (networking.nix 等引用)
-        hostName = hostName;
-      };
-      modules = [
-        ./hosts/${hostDir}/configuration.nix
-      ];
+    nixosConfigurations = {
+      # 有桌面: 默认安装目标
+      ${hostName} = mkNixos true [ ];
+      # 无桌面: 首次安装可先装这个, 首启后 ./build.sh 切到桌面
+      "${hostName}-headless" = mkNixos false [ ];
     };
   };
 

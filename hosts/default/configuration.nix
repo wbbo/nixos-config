@@ -1,6 +1,6 @@
 # host: default (分发模板主机)
 # 主机入口 —— 导入系统/硬件模块和 Home Manager。
-{ config, lib, inputs, ... }:
+{ config, lib, inputs, desktop, ... }:
 
 {
   imports = [
@@ -34,13 +34,17 @@
   home-manager = {
     useGlobalPkgs = true;
     useUserPackages = true;
-    # mainUser 通过 extraSpecialArgs 传给 Home Manager 模块(modules/home/*)
+    # mainUser/desktop 通过 extraSpecialArgs 传给 Home Manager 模块
     extraSpecialArgs = {
       inherit (inputs) noctalia;
       mainUser = config.mainUser;
+      inherit desktop;
     };
     users.${config.mainUser} = import ../../modules/home;
   };
+
+  # 供查看/其他模块读取; 实际模块裁剪由 flake 传入的 desktop specialArg 决定。
+  features.desktop.enable = lib.mkDefault desktop;
 
   # https://nixos.org/manual/nixos/stable/options#opt-system.stateVersion
   # 保持首次安装时的值，勿随 NixOS 版本升级修改（改了会触发数据迁移/破坏兼容）

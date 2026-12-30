@@ -6,7 +6,7 @@
 
 ## Architecture & Data Flow
 
-- 入口链：`flake.nix` → `nixosConfigurations.nixos` → `hosts/default/configuration.nix`（导入全部模块）→ `modules/nixos/default.nix`（系统模块）+ Home Manager（`user = import ../../modules/home`，`modules/home/default.nix` 聚合 `niri`、`programs/*.nix`、`persist.nix`）。
+- 入口链：`flake.nix` → `nixosConfigurations.nixos`（桌面）/`nixosConfigurations.nixos-headless`（无桌面）→ `hosts/default/configuration.nix`（导入 base + 可选桌面模块）→ `modules/nixos/default.nix`（`desktop` specialArg 裁剪桌面模块）+ Home Manager（`modules/home/default.nix` 按 `desktop` 裁剪 Niri/Noctalia 等）。
 - `flake.nix` 通过 `specialArgs = { inherit inputs; hostName; }` 传参；HM 通过 `extraSpecialArgs = { inherit (inputs) noctalia; mainUser = config.mainUser; }` 获取用户与 `noctaliaPkg`（`_module.args`）。用户/主机名统一走 `config.mainUser` 与 `hostName`，禁止硬编码。
 - `hosts/default/local.nix` 可选：本机非机密定制，覆盖 `mainUser = lib.mkForce "wbb"`、`hostName`、`dataDisk.dirs`、可选 NVIDIA、机器专属激活钩子。
 - 模块导入顺序敏感：impermanence **必须在 home-manager NixOS 模块之后**；HM 激活钩子（`lib.hm.dag.entryAfter`）决定配置投影时机。
@@ -16,11 +16,11 @@
 
 ## Key Directories
 
-- `flake.nix` — 入口：`hostName`/`hostDir` 与 `nixosConfigurations.nixos`。
+- `flake.nix` — 入口：`hostName`/`hostDir`、桌面与 headless 两个配置。
 - `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix`（本机非机密定制）。
 - `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入；涵盖网络、硬件、桌面、登录、secrets、snapper、data-disk、mihomo、虚拟化、nix-ld 等（如 `modules/nixos/networking.nix`）。
 - `modules/home/` — Home Manager 模块；桌面/应用配置位于 `programs/<name>.nix`（如 `modules/home/programs/git.nix`），`persist.nix` 是用户级持久化清单。
-- `scripts/` — `install.sh`（Live ISO 安装）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）。
+- `scripts/` — `install.sh`（Live ISO 安装；`INSTALL_PROFILE=headless` 首装无桌面）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）。
 - `patches/` — 上游补丁（如 `spice-gtk-wayland-mouse.patch`），经 overlay/`overrideAttrs` 应用。
 - `secrets/` — `secrets.template.yaml` 明文模板与 `secrets.yaml`（sops 密文）。
 - `doc/` — 方案与记录：`ai-coding.md`（Magpie/AI 工具链）、`fix-history.md`（根因与修复记录）、`wework.md`（微信/Wine 适配）。
@@ -34,6 +34,8 @@
 nixos-rebuild build --flake .#nixos     # 只构建不切换，用于验证
 nix flake update [input]                # 更新全部或单个 flake input
 sudo ./scripts/install.sh --disk /dev/sda   # Live ISO 全新安装（清空目标盘；-f 跳过确认）
+# 无桌面首装: sudo INSTALL_PROFILE=headless ./scripts/install.sh -d /dev/sda
+# 首启后切桌面: cd ~/code/nixos-config && ./build.sh
 bash -n scripts/*.sh                    # 修改 shell 脚本后的语法校验
 git diff --check                        # 提交前空白/冲突检查
 systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用户单元
@@ -60,7 +62,9 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `hosts/default/disks.nix` — GPT + btrfs 子卷布局，swapfile 模板（`DISK_DEVICE_PLACEHOLDER` 由安装器替换）。
 - `hosts/default/hardware-configuration.nix` — 安装时生成、之后静态使用的硬件配置。
 - `hosts/default/local.nix` — 本机覆盖、`dataDisk.dirs`、可选 NVIDIA、本地激活钩子。
-- `modules/nixos/default.nix` / `modules/home/default.nix` — 系统与 HM 模块聚合入口。
+- `modules/nixos/features.nix` — `features.desktop.enable` 提示/查询开关；实际裁剪由 flake 的 `desktop` specialArg 完成。
+- `modules/nixos/desktop-packages.nix` — 桌面 profile 的图形/办公软件包。
+- `modules/nixos/default.nix` / `modules/home/default.nix` — base 与桌面模块聚合入口。
 - `modules/nixos/secrets.nix`、`modules/nixos/persist.nix`、`modules/nixos/data-disk.nix`、`modules/nixos/snapper.nix` — 核心基础设施。
 - `modules/home/persist.nix` — 用户级持久化唯一清单。
 - `modules/home/programs/magpie.nix` — AI 工具异步安装/配置投影/S3 同步/监控链。

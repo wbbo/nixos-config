@@ -1,25 +1,15 @@
 # Home Manager 入口 —— 主用户的家目录配置
 # 由 hosts/default/configuration.nix 的 home-manager.users.<mainUser> 引入,
 # mainUser 通过 extraSpecialArgs 传入 (见 hosts/default/configuration.nix)。
-{ pkgs, noctaliaPkg, mainUser, ... }:
+{ desktop, lib, pkgs, noctaliaPkg, mainUser, ... }:
 {
   imports = [
-    ./niri
-    ./programs/kitty.nix
+    # 基础 CLI / 开发工具 / Agent 配置, headless 也保留
     ./programs/fish.nix
-    ./programs/fuzzel.nix
     ./programs/git.nix
     ./programs/ssh.nix
-    ./programs/firefox.nix
-    ./programs/thunderbird.nix
-    ./programs/fcitx5.nix
-    ./programs/noctalia.nix
-    # noctaliaPkg (带本地补丁的 noctalia 包) 的定义, 供上面 noctalia.nix 与本文件共用
-    ./programs/noctalia-package.nix
     ./programs/neovim.nix
-    ./programs/winc.nix
     ./programs/magpie.nix
-    ./programs/udiskie.nix
     ./programs/java.nix
     ./programs/go.nix
     ./programs/rust.nix
@@ -27,6 +17,20 @@
     ./programs/node.nix
     ./programs/c-cpp.nix
     ./programs/starship.nix
+    ./persist.nix
+  ] ++ lib.optionals desktop [
+    # 桌面/图形会话相关
+    ./niri
+    ./programs/kitty.nix
+    ./programs/fuzzel.nix
+    ./programs/firefox.nix
+    ./programs/thunderbird.nix
+    ./programs/fcitx5.nix
+    ./programs/noctalia.nix
+    # noctaliaPkg (带本地补丁的 noctalia 包) 的定义, 供上面 noctalia.nix 与本文件共用
+    ./programs/noctalia-package.nix
+    ./programs/winc.nix
+    ./programs/udiskie.nix
     ./programs/scratchpad.nix
     ./programs/pigma.nix
     ./programs/lutris.nix
@@ -35,7 +39,6 @@
     # Typora 是 Flatpak 装的 (不在 Nix 里), 本模块只做它那份进阶配置的声明化
     ./programs/typora.nix
     ./programs/wework.nix
-    ./persist.nix
   ];
 
   home = {
@@ -137,13 +140,14 @@
     fastfetch     # 系统信息
     unzip
     gzip
-    playerctl     # 媒体键控制
-    brightnessctl # 亮度(笔记本)
-    pavucontrol   # 音量图形控制
 
     # Nix 语言服务/格式化: pi-lens 的 Nix LSP 依赖 nixd，nixfmt 供格式化
     nixd
     nixfmt
+  ] ++ lib.optionals desktop (with pkgs; [
+    playerctl     # 媒体键控制
+    brightnessctl # 亮度(笔记本)
+    pavucontrol   # 音量图形控制
 
     # GTK 明暗主题 (theme-sync 切换 adw-gtk3 / adw-gtk3-dark, 需先安装)
     adw-gtk3
@@ -156,12 +160,5 @@
 
     # Noctalia Shell(面板/通知/启动器/锁屏)
     noctaliaPkg
-
-    # 录屏工具 OBS Studio 走 Flathub Flatpak 安装, 与微信同一套路:
-    # 系统级 /var/lib/flatpak 跨 rebuild 天然保留, 而 ~/.var/app/<app>
-    # 属家目录, 在 modules/home/persist.nix 里显式持久化。
-    # gpu-screen-recorder (GSR) 曾以 nixpkgs CLI 与 Flatpak 两种形态试用,
-    # 2026-09-14 已全部移除 (nix 包下线 + Flatpak 卸载并清理运行时残留);
-    # 日常录屏用 niri 的 record-toggle (wf-recorder, Mod+Alt+R)。
-  ];
+  ]);
 }
