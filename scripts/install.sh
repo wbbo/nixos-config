@@ -844,7 +844,10 @@ SYSTEM_GEN=$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null || true)
 SYSTEM_PATH=$(readlink "/mnt/nix/var/nix/profiles/${SYSTEM_GEN##*/}" 2>/dev/null || true)
 [ -d "/mnt/nix/store/${SYSTEM_PATH##*/}" ] \
   || die "system generation 目标 (${SYSTEM_PATH:-未知}) 不在 /mnt/nix/store —— 系统闭包未生成"
-[ -s /mnt/boot/grub/grub.cfg ] || warn "grub.cfg 缺失 (bootloader 阶段可能未完成), 首启可能无法引导"
+[ -s /mnt/boot/grub/grub.cfg ] \
+  || die "grub.cfg 缺失 (bootloader 阶段未完成), 目标系统无法引导 —— 拒绝报告安装成功"
+[ -s /mnt/boot/EFI/Boot/BOOTX64.EFI ] \
+  || die "EFI fallback 引导器缺失 (/mnt/boot/EFI/Boot/BOOTX64.EFI), 目标系统可能无法引导"
 STORE_N=$(ls /mnt/nix/store 2>/dev/null | wc -l)
 [ "$STORE_N" -gt 100 ] || die "store 仅 $STORE_N 条, 安装未真正完成"
 info "nixos-install 完成标志校验通过 (store=$STORE_N 条)"
