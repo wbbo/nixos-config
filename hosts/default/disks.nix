@@ -55,6 +55,13 @@
                   mountpoint = null;
                   mountOptions = [ "noatime" "compress=zstd:3" ];
                 };
+                # libvirt 数据 (qcow2/nvram/swtpm): 独立子卷, 让 snapper 的
+                # @persist 浅快照不钉住虚拟机镜像; 旧系统需手工转换, 见
+                # modules/nixos/persist.nix 的迁移说明。
+                "@persist/var/lib/libvirt" = {
+                  mountpoint = null;
+                  mountOptions = [ "noatime" "compress=zstd:3" ];
+                };
                 # 快照存储: @persist 的嵌套子卷 .snapshots (btrfs-assistant.nix 头注释):
                 # snapper 的非顶层布局需要它以 /persist/.snapshots 下 ".snapshots" 结尾命名,
                 # 嵌套布局可被 btrfs-assistant 自动推断 restore 目标, 无需手工映射。
