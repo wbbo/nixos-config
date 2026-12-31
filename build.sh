@@ -67,6 +67,13 @@ if [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = "tmpfs" ] || [ -d /nix/.ro-
   exec "$SCRIPT_DIR/scripts/install.sh" "$@"
 fi
 
+# 已装系统必须保留未跟踪的 local.nix。缺失时若继续构建，mainUser 会回退，
+# users.users.<mainUser> 从配置中消失，重建后现有普通用户会被删除。
+LOCAL_NIX="$SCRIPT_DIR/hosts/default/local.nix"
+if [ ! -f "$LOCAL_NIX" ]; then
+  die "缺少 $LOCAL_NIX：可从 hosts/default/local.nix.example 复制并修改，或从 P0/备份恢复；拒绝使用默认 mainUser，以免删除现有用户"
+fi
+
 # ---- 已装系统: 读取安装 profile, 解析 build 参数 ----
 PROFILE_FILE="$SCRIPT_DIR/.install-profile"
 INSTALL_PROFILE="$(cat "$PROFILE_FILE" 2>/dev/null || echo desktop)"
