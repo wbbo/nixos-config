@@ -1,9 +1,16 @@
-# 本机定制示例 —— 复制为 hosts/default/local.nix 后修改。
+# 本机定制模板 —— 复制为 hosts/default/local.nix 后修改。
 # local.nix 已被 .gitignore 忽略，不会把主机名/用户名等个人配置提交到模板仓库。
+# 重建前必须先存在 local.nix；build.sh 会拒绝在缺少它时继续，避免退回默认
+# mainUser="user" 而移除当前普通用户。
 # 仓库根目录执行：
 #   cp hosts/default/local.nix.example hosts/default/local.nix
 { config, lib, pkgs, ... }:
 {
+  # 虚拟机 guest 支持：仅在对应 VM 的 local.nix 中取消注释。
+  # imports = [
+  #   ./vmware.nix
+  #   ./qemu.nix
+  # ];
   # 主机名与登录用户；flake 输出名固定为 nixos，不受 hostName 影响。
   hostName = "nixos";
   mainUser = lib.mkForce "user";
