@@ -236,28 +236,6 @@ in
     chmod 600 "$KEY_FILE"
   '';
 
-  # 旧版本曾把 bili 共享守护声明为 bili.service，也用过固定 8787 的
-  # bili-proxy.service 与 Codex 专用 8788 代理；Home Manager 只切换新代际
-  # 软链，不会删除旧代际遗留的 user unit。这里在激活末尾幂等清理这些遗留单元。
-  home.activation.cleanupLegacyBiliUnit = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
-    ${sdSystemctl}
-    for _legacy_unit in bili.service bili-proxy.service bili-proxy-codex.service; do
-      _legacy_file="$HOME/.config/systemd/user/$_legacy_unit"
-      _legacy_wants="$HOME/.config/systemd/user/default.target.wants/$_legacy_unit"
-      if [ -L "$_legacy_file" ] || [ -e "$_legacy_file" ]; then
-        _legacy_target="$(readlink "$_legacy_file" 2>/dev/null || true)"
-        case "$_legacy_target" in
-          /nix/store/*-home-manager-files/.config/systemd/user/$_legacy_unit|/nix/store/*-$_legacy_unit/$_legacy_unit)
-            _sd stop "$_legacy_unit" 2>/dev/null || true
-            _sd disable "$_legacy_unit" 2>/dev/null || true
-            rm -f "$_legacy_file" "$_legacy_wants"
-            _sd daemon-reload 2>/dev/null || true
-            ;;
-        esac
-      fi
-    done
-  '';
-
   # 每次 HM 激活（新代际）末尾重跑工具补装/自检服务。
   # 为什么放 HM 激活而不是 NixOS activation 的 `systemctl --user --machine`：
   # 1) NixOS 激活先于 switch-to-configuration，HM unit 软链仍指向旧代际，

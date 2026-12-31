@@ -35,7 +35,7 @@ Codex 不再经过 8788 或额外代理链。`modules/home/programs/magpie.nix` 
 
 - Magpie 模型/网关配置
 - Codex hook 与状态行投影
-- context-mode、RTK、bili 工具链准备
+- RTK 工具链准备
 - 项目 trust 与稳定 TUI 字段
 
 验证：
