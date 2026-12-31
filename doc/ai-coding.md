@@ -10,7 +10,7 @@
 | Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、模型路由、Library 同步 |
 | Codex CLI | 终端 Coding Agent，直连 Magpie |
 | pi | 终端 Coding Agent，插件与本地扩展由 `~/.pi/agent` 管理 |
-| context-mode | 大输出治理、索引与代码执行；Codex 通过插件/MCP 接入 |
+| context-mode | 大输出治理、索引与代码执行；由 Magpie 插件安装，NixOS 不安装 |
 | agent-setup | Magpie Library skill；维护 Codex 状态行、Pi `single-footer.ts` |
 
 ## Codex
