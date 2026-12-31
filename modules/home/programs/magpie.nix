@@ -1,8 +1,8 @@
 # magpie —— 统一模型网关/路由 CLI（官方 install.sh 安装）
 #
-# 安装脚本、Codex、RTK 与 billion-context 都放在用户级服务中，
-# 避免下载阻塞 Home Manager 激活。Magpie 自己管理模型、网关和 Library 动态
-# 字段；本模块只补它不负责的稳定字段与 Linux 本机投影。
+# 安装脚本、pi 与 RTK 都放在用户级服务中，避免下载阻塞 Home Manager 激活。
+# Magpie 自己管理模型、网关和 Library 动态字段；本模块只补它不负责的稳定字段与
+# Linux 本机投影。
 { pkgs, lib, ... }:
 let
   atlassianMcp = pkgs.writeShellScript "mcp-atlassian-local" ''
@@ -10,8 +10,8 @@ let
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
   '';
 
-  # 大工具（magpie / codex / pi）的独立后台安装器。
-  # 由 systemd.user.services.magpie-install-{magpie,codex,pi} 异步调用，
+  # 大工具（magpie / pi）的独立后台安装器。
+  # 由 systemd.user.services.magpie-install-{magpie,pi} 异步调用，
   # 避免慢速大文件下载阻塞主服务 magpie-install 与彼此；安装成功后回触主服务
   # 重跑一次以收敛配置（S3、hooks、context-mode 等）。
   toolInstall = pkgs.writeShellScript "magpie-install-tool" ''
@@ -37,23 +37,6 @@ let
             echo "magpie 安装完成: $("$HOME/.local/bin/magpie" --version 2>/dev/null)"
           else
             echo "警告: magpie 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-magpie）"
-            sleep 30
-            rc=1
-          fi
-        fi
-        ;;
-      codex)
-        if [ -x "$HOME/.local/bin/codex" ] && "$HOME/.local/bin/codex" --version >/dev/null 2>&1; then
-          echo "Codex CLI 已就绪，跳过安装"
-        else
-          rm -f "$HOME/.local/bin/codex"
-          echo "==> [后台] 由官方 Codex 安装器补装 Codex CLI"
-          if ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 30 --retry 3 --retry-delay 3 --retry-max-time 60 --retry-all-errors -fsSL \
-            https://chatgpt.com/codex/install.sh | ${pkgs.coreutils}/bin/timeout 600 ${pkgs.bash}/bin/bash \
-            && [ -x "$HOME/.local/bin/codex" ] && "$HOME/.local/bin/codex" --version >/dev/null 2>&1; then
-            echo "Codex CLI 安装完成: $("$HOME/.local/bin/codex" --version 2>/dev/null)"
-          else
-            echo "警告: codex 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-codex）"
             sleep 30
             rc=1
           fi
@@ -177,86 +160,6 @@ let
     fi
   '';
 
-  biliInstall = pkgs.writeShellScript "magpie-install-bili" ''
-    set -o pipefail
-    ${toolPath}
-    ${proxyProbe}
-    ${sdSystemctl}
-    [ -x "$HOME/.local/bin/magpie" ] || exit 0
-    BILI_ROOT="$HOME/.local/lib/node_modules/billion-context"
-    PI_BILI_ROOT="$HOME/.local/share/pi/lib/node_modules/billion-context"
-    rc=0
-    if [ ! -f "$PI_BILI_ROOT/dist/index.js" ]; then
-      if [ -x "$HOME/.local/bin/pi" ]; then
-        echo "==> 安装 pi 的 billion-context（npm:billion-context）"
-        (cd /tmp && ${pkgs.coreutils}/bin/timeout 900 "$HOME/.local/bin/pi" install npm:billion-context) || rc=1
-      else
-        echo "pi 尚未就绪，稍后重试"
-        rc=1
-      fi
-    fi
-    if [ -f "$PI_BILI_ROOT/dist/index.js" ] && [ "$rc" = 0 ]; then
-      chmod +x "$PI_BILI_ROOT/dist/index.js"
-      if [ -L "$BILI_ROOT" ]; then
-        ln -sfn "$PI_BILI_ROOT" "$BILI_ROOT"
-      elif [ -d "$BILI_ROOT" ]; then
-        rm -rf "$BILI_ROOT"
-        ln -sfn "$PI_BILI_ROOT" "$BILI_ROOT"
-      else
-        mkdir -p "$(dirname "$BILI_ROOT")"
-        ln -sfn "$PI_BILI_ROOT" "$BILI_ROOT"
-      fi
-      ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili"
-      ln -sfn "$BILI_ROOT/dist/index.js" "$HOME/.local/bin/bili-proxy"
-      # Agent 侧 bili 插件/MCP 是否启用由 Magpie 资源库（billion-context）与 bili 自身管理；
-      # 这里只保证代码包与 CLI，不自动写 library MCP，
-      # 避免把用户在 Magpie 里关掉的开关在下次 timer/rebuild 时重新打开。
-    fi
-    if [ "$rc" != 0 ]; then
-      echo "警告: pi 的 billion-context 安装失败，稍后自动重试（journalctl --user -u magpie-install-bili）"
-      exit 1
-    fi
-  '';
-
-  contextModeInstall = pkgs.writeShellScript "magpie-install-context-mode" ''
-    set -o pipefail
-    ${toolPath}
-    ${proxyProbe}
-    rc=0
-    CTX_UPDATE_STAMP="$HOME/.local/state/magpie/context-mode-update.stamp"
-    mkdir -p "$(dirname "$CTX_UPDATE_STAMP")"
-    CTX_UPDATE_DUE=1
-    if [ -f "$CTX_UPDATE_STAMP" ] \
-      && [ -n "$(find "$CTX_UPDATE_STAMP" -mmin -1440 -print -quit 2>/dev/null)" ]; then
-      CTX_UPDATE_DUE=0
-    fi
-    CTX_CLI="$HOME/.local/node_modules/context-mode/cli.mjs"
-    if [ ! -f "$CTX_CLI" ] || [ "$CTX_UPDATE_DUE" = 1 ]; then
-      echo "==> 安装/更新 context-mode（npm，经代理）"
-      CTX_TMP="$(mktemp -d)"
-      if (cd /tmp && ${pkgs.coreutils}/bin/timeout 600 ${pkgs.nodejs}/bin/npm install --prefix "$CTX_TMP" context-mode@latest) \
-        && [ -f "$CTX_TMP/node_modules/context-mode/cli.mjs" ]; then
-        mkdir -p "$HOME/.local/node_modules/context-mode"
-        cp -a "$CTX_TMP/node_modules/context-mode/." "$HOME/.local/node_modules/context-mode/"
-      else
-        echo "警告: context-mode 安装失败，稍后自动重试（journalctl --user -u magpie-install-context-mode）"
-        [ -f "$CTX_CLI" ] || rc=1
-      fi
-      rm -rf "$CTX_TMP"
-    fi
-    if [ -f "$CTX_CLI" ]; then
-      chmod +x "$CTX_CLI"
-      ln -sfn "$CTX_CLI" "$HOME/.local/bin/context-mode"
-      # Codex 的 context-mode 插件是否启用由 Magpie 资源库（context-mode）管理；
-      # 这里只保证 CLI 包，不再自动 marketplace add/install/update 或 setup，
-      # 避免把用户在 Magpie 里关掉的开关重新打开。
-      if [ "$CTX_UPDATE_DUE" = 1 ]; then
-        touch "$CTX_UPDATE_STAMP"
-      fi
-    fi
-    exit "$rc"
-  '';
-
   s3Config = pkgs.writeShellScript "magpie-install-s3" ''
     set -o pipefail
     ${toolPath}
@@ -375,7 +278,6 @@ in
   '';
 
   systemd.user.services.magpie-install-magpie = mkToolUnit "magpie" "40min";
-  systemd.user.services.magpie-install-codex = mkToolUnit "codex" "20min";
   systemd.user.services.magpie-install-pi = mkToolUnit "pi" "30min";
 
   systemd.user.services.magpie-install-rtk = mkTaskUnit {
@@ -383,30 +285,19 @@ in
     timeout = "30min";
     script = rtkInstall;
   };
-  systemd.user.services.magpie-install-bili = mkTaskUnit {
-    description = "准备 pi 的 billion-context 副本并维护全局 CLI 链接";
-    timeout = "30min";
-    script = biliInstall;
-  };
-  systemd.user.services.magpie-install-context-mode = mkTaskUnit {
-    description = "异步安装/更新 context-mode CLI";
-    timeout = "30min";
-    script = contextModeInstall;
-  };
   systemd.user.services.magpie-install-s3 = mkTaskUnit {
     description = "配置 Magpie S3 同步";
     timeout = "10min";
     script = s3Config;
   };
   systemd.user.services.magpie-install-services = mkTaskUnit {
-    description = "异步拉起 magpie/bili 相关用户服务";
+    description = "异步拉起 magpie 相关用户服务";
     timeout = "2min";
     script = servicesStart;
-    after = [ "magpie-install-bili.service" ];
   };
   systemd.user.services.magpie-install = {
     Unit = {
-      Description = "异步调度 magpie / Codex / pi 补装与配置任务";
+      Description = "异步调度 magpie / pi 补装与配置任务";
       # 主服务只做纯异步调度（缺失检查 + --no-block 触发独立单元，秒级返回），
       # 真正下载/配置都在各自后台单元里，互不阻塞；keep-old 避免 sd-switch 干扰。
       X-SwitchMethod = "keep-old";
@@ -434,20 +325,17 @@ in
           echo "==> 异步补装 magpie（magpie-install-magpie.service）"
           _sd start --no-block magpie-install-magpie.service || FAIL=1
         fi
-        for _tool in codex pi; do
+        for _tool in pi; do
           if ! _ready "$HOME/.local/bin/$_tool"; then
             echo "==> 异步补装 $_tool（magpie-install-$_tool.service）"
             _sd start --no-block "magpie-install-$_tool.service" || FAIL=1
           fi
         done
 
-        # 2) 非下载/配置类任务同样拆成独立后台单元；一次 start 在同一事务中，
-        #    由 services 单元的 After= 保证顺序（rtk/bili/context-mode/s3 之后）。
+        # 2) 非下载/配置类任务同样拆成独立后台单元；一次 start 在同一事务中。
         echo "==> 异步触发配置任务单元"
         _sd start --no-block \
           magpie-install-rtk.service \
-          magpie-install-bili.service \
-          magpie-install-context-mode.service \
           magpie-install-s3.service \
           magpie-install-services.service || FAIL=1
 
@@ -471,8 +359,7 @@ in
     Install.WantedBy = [ "timers.target" ];
   };
 
-  # S3/Library 每 3 分钟可能把共享 hooks 写回本机；用轻量路径监视服务
-  # 把 Codex 投影重新收敛，不改共享 library.json，也不影响其他设备。
+  # Magpie 模型网关与 Web UI；配置由 Magpie 自身和 S3 同步管理。
   systemd.user.services.magpie = {
     Unit = {
       Description = "magpie model gateway";

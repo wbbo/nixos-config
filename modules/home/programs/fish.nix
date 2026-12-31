@@ -38,13 +38,13 @@ in {
 
     # shellInit = **无条件**执行块 (非交互/非 login 也跑)。PATH 必须放这里:
     # niri-session 走的是非交互 login shell, 只有无条件块才保证 ~/.local/bin
-    # 进到 niri 及其所有子进程 (magpie / codex 等脚本装 CLI 靠它);
+    # 进到 niri 及其所有子进程 (magpie / pi 等脚本装 CLI 靠它);
     # EDITOR/VISUAL 不再单独设 —— 已由 home.sessionVariables 统一提供。
     shellInit = ''
       # 取消欢迎语
       set -g fish_greeting
 
-      # ~/.local/bin: 原生安装脚本装的 CLI (magpie / codex 等)
+      # ~/.local/bin: 原生安装脚本装的 CLI (magpie / pi 等)
       fish_add_path ~/.local/bin
       # rustup 的 cargo/rustc 经 rustup toolchain 装到 ~/.cargo/bin
       fish_add_path ~/.cargo/bin
@@ -78,7 +78,6 @@ in {
       ":q" = "exit";
       cls = "clear";
       top = "TERM=topm LANG=C command top";
-      codex = "codex --yolo";
       mp = "magpie";
     };
 

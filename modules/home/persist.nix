@@ -55,18 +55,13 @@
       # 不可重建, 重装/回滚必须保留。迁移要点: 先 cp -a 现有内容到
       # /persist/home/<user>/Documents 再 rebuild (挂载后 @root 侧副本被遮蔽)。
       "Documents"
-      # 脚本安装工具 (codex/magpie): 二进制 + 版本目录 + 登录态。
-      # 重装(@root 重建)后保留, 补装用户服务"缺失才下载"不再触发, 消除下载依赖;
-      # 工具本体(pi/magpie)由 .local 整目录持久化。
-      ".codex"
-      # pi 配置与 bili native plugin（packages: npm:billion-context）、模型 provider/登录态
+      # pi 配置与模型 provider/登录态
       ".pi"
-      # Magpie / Winc / billion-context / pigma / Firefox 等配置整目录持久化：
+      # Magpie / Winc / pigma / Firefox 等配置整目录持久化：
       # 合并原逐子目录 bind 为一个 .config mount，减少 lsblk 挂载点数量。
       ".config"
-      # 缓存只保留需要跨重装的 magpie/billion-context
+      # 缓存只保留需要跨重装的 magpie
       ".cache/magpie"
-      ".cache/billion-context"
       # context-mode 索引/统计
       ".context-mode"
       # Thunderbird: 账户配置/服务器设置/地址簿/本地邮件都在 profile 内,
