@@ -6,7 +6,7 @@
 # 主题: vinceliuice/grub2-themes 官方 nixosModule —— 构建期生成主题包,
 # 自动接线 boot.loader.grub.theme/splashImage/gfxmode, 无需跑上游 install.sh。
 # 可选 theme: tela/vimix/stylish/whitesur; icon: color/white/whitesur;
-# screen 需与显示器匹配 (3840x2160 → 4k)。
+# screen 需与显示器实际模式匹配 (1920x1080 → 1080p)。
 { inputs, pkgs, ... }:
 {
   imports = [ inputs.grub2-themes.nixosModules.default ];
@@ -36,7 +36,7 @@
       enable = true;
       theme = "tela";            # tela (上游默认) / vimix / stylish / whitesur
       icon = "white";            # 深色背景配白色单色 logo
-      screen = "4k";             # 当前显示器 3840x2160
+      screen = "1080p";           # 当前显示器实际 1920x1080
     };
     efi.canTouchEfiVariables = false;
     # 3s 菜单等待在本地启动链里约多 2s; 1s 足够按方向键/ESC,
