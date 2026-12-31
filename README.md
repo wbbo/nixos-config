@@ -99,7 +99,7 @@ sudo nixos-rebuild switch --rollback
 | 数据 | 用途 |
 |---|---|
 | `ssh_host_ed25519_key` | sops 解密身份 |
-| `sops-backup_ed25519` | 第二解密路径 |
+| `sops-backup_ed25519` | 第二解密路径（`/root/nixos-p0-backup/sops/sops-backup_ed25519`） |
 | 签名 key/口令 | P0 归档签名，不是安装必需 |
 
 本机 P0：
