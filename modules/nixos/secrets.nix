@@ -67,19 +67,19 @@
       };
       ### Magpie S3 同步凭据（Cloudflare R2）
       # 服务运行于 mainUser，在 magpie-install 末尾读取并执行 s3 on。
-      magpie-s3-access-key-id = {
+      s3-access-key-id = {
         owner = config.mainUser;
         mode = "0400";
       };
-      magpie-s3-secret-access-key = {
+      s3-secret-access-key = {
         owner = config.mainUser;
         mode = "0400";
       };
-      magpie-s3-bucket = {
+      s3-bucket = {
         owner = config.mainUser;
         mode = "0400";
       };
-      magpie-s3-endpoint = {
+      s3-endpoint = {
         owner = config.mainUser;
         mode = "0400";
       };

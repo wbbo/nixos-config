@@ -170,10 +170,10 @@ let
       echo "==> Magpie sync.json 已存在，保持 Magpie 配置"
       exit 0
     fi
-    S3_AK="/run/secrets/magpie-s3-access-key-id"
-    S3_SK="/run/secrets/magpie-s3-secret-access-key"
-    S3_BUCKET="/run/secrets/magpie-s3-bucket"
-    S3_ENDPOINT="/run/secrets/magpie-s3-endpoint"
+    S3_AK="/run/secrets/s3-access-key-id"
+    S3_SK="/run/secrets/s3-secret-access-key"
+    S3_BUCKET="/run/secrets/s3-bucket"
+    S3_ENDPOINT="/run/secrets/s3-endpoint"
     S3_PASS="/run/secrets/magpie-sync-passphrase"
     if [ -r "$S3_AK" ] && [ -r "$S3_SK" ] && [ -r "$S3_BUCKET" ] && [ -r "$S3_ENDPOINT" ] && [ -r "$S3_PASS" ]; then
       S3_URL="s3://$(cat "$S3_BUCKET")"
