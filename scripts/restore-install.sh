@@ -26,13 +26,15 @@ usage() {
   --desktop          安装桌面配置
   --headless         安装/保持无桌面配置（默认）
   --check-only       只校验 P0 和仓库，不修改 /etc/ssh、不安装
-  --force            非 Live 环境或覆盖已有 local.nix 时继续
+  --force            允许覆盖已有 local.nix（不能绕过 Live ISO 检查）
   -h, --help         显示帮助
 
 说明:
   - 只在 Live ISO 下执行实际恢复；--check-only 可随时运行。
   - P0 必须包含 host-ssh/、local/local.nix 和 SHA256SUMS。
   - 本脚本不生成新 host key，也不执行 sops updatekeys。
+  - 与 install.sh 的固化范围一致：只恢复 ed25519 + rsa host key；
+    mldsa44 host key 保留在 P0，不参与安装。
 EOF
 }
 
@@ -75,15 +77,16 @@ P0="$(readlink -f "$P0")"
 [ -f "$P0/host-ssh/ssh_host_ed25519_key.pub" ] || die "缺少 P0 ed25519 host key 公钥"
 [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] || die "仓库缺少 secrets/secrets.yaml"
 
-shopt -s nullglob
-HOST_KEYS=("$P0"/host-ssh/ssh_host_*_key)
-HOST_PUBS=("$P0"/host-ssh/ssh_host_*.pub)
-shopt -u nullglob
-
-[ "${#HOST_KEYS[@]}" -gt 0 ] || die "P0/host-ssh 中没有 host key"
-for key in "${HOST_KEYS[@]}"; do
-  [ -f "${key}.pub" ] || die "host key 缺少公钥: ${key}.pub"
-done
+# 与 install.sh 的固化范围保持一致：只处理 ed25519 + rsa。
+# P0 中的 mldsa44 key 仍受 SHA256SUMS 保护，但不会写入 /etc/ssh 或目标系统。
+HOST_KEYS=("$P0/host-ssh/ssh_host_ed25519_key")
+HOST_PUBS=("$P0/host-ssh/ssh_host_ed25519_key.pub")
+if [ -f "$P0/host-ssh/ssh_host_rsa_key" ]; then
+  [ -f "$P0/host-ssh/ssh_host_rsa_key.pub" ] \
+    || die "P0 rsa host key 缺少公钥"
+  HOST_KEYS+=("$P0/host-ssh/ssh_host_rsa_key")
+  HOST_PUBS+=("$P0/host-ssh/ssh_host_rsa_key.pub")
+fi
 
 info "校验 P0: $P0"
 if ! (cd "$P0" && sha256sum -c SHA256SUMS); then
@@ -95,21 +98,39 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
   exit 0
 fi
 
-IS_LIVE=0
-if [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = "tmpfs" ] || [ -d /nix/.ro-store ]; then
-  IS_LIVE=1
-fi
-if [ "$IS_LIVE" -eq 0 ] && [ "$FORCE" -ne 1 ]; then
-  die "当前不是 Live ISO；如确认要覆盖本机 host key，请加 --force"
-fi
-if [ "$IS_LIVE" -eq 0 ]; then
-  warn "非 Live 环境：即将覆盖 /etc/ssh 下的 host key"
+# install.sh 自身也拒绝非 Live 环境；这里提前失败，避免先改 /etc/ssh
+# 再被 install.sh 拒绝。
+if [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" != "tmpfs" ] \
+   && [ ! -d /nix/.ro-store ]; then
+  die "非 Live ISO：install.sh 会拒绝执行；--check-only 可单独校验 P0"
 fi
 
 [ -n "$DISK" ] || die "缺少 --disk 参数"
 [ -b "$DISK" ] || die "目标磁盘不是块设备: $DISK"
 
-# 保留现有 host key/local.nix，避免误操作后无法恢复。
+LOCAL_DEST="$SCRIPT_DIR/hosts/$(host_dir)/local.nix"
+LOCAL_EXISTED=0
+LOCAL_BACKUP=""
+if [ -e "$LOCAL_DEST" ]; then
+  [ "$FORCE" -eq 1 ] || die "已存在 $LOCAL_DEST；确认覆盖请加 --force"
+  LOCAL_EXISTED=1
+fi
+
+info "目标磁盘: $DISK"
+info "安装 profile: $INSTALL_PROFILE"
+info "将恢复 host key:"
+for key in "${HOST_KEYS[@]}"; do
+  printf '  %s\n' "${key##*/}"
+done
+printf '将覆盖 %s\n' "$LOCAL_DEST"
+printf '输入 RESTORE 继续，其他任意输入取消: '
+if ! read -r confirm || [ "$confirm" != "RESTORE" ]; then
+  info "已取消"
+  exit 0
+fi
+
+# 保留现有 host key/local.nix，安装失败时用于回滚 Live 环境。
+KEY_BACKUP=""
 if compgen -G "/etc/ssh/ssh_host_*" >/dev/null; then
   KEY_BACKUP="/root/restore-install-ssh-$(date +%Y%m%d-%H%M%S)"
   install -d -m700 "$KEY_BACKUP"
@@ -117,13 +138,48 @@ if compgen -G "/etc/ssh/ssh_host_*" >/dev/null; then
   warn "现有 SSH host key 已备份到 $KEY_BACKUP"
 fi
 
-LOCAL_DEST="$SCRIPT_DIR/hosts/$(host_dir)/local.nix"
-if [ -e "$LOCAL_DEST" ]; then
-  [ "$FORCE" -eq 1 ] || die "已存在 $LOCAL_DEST；确认覆盖请加 --force"
+if [ "$LOCAL_EXISTED" -eq 1 ]; then
   LOCAL_BACKUP="/root/restore-install-local-$(date +%Y%m%d-%H%M%S).nix"
   install -m600 "$LOCAL_DEST" "$LOCAL_BACKUP"
   warn "现有 local.nix 已备份到 $LOCAL_BACKUP"
 fi
+
+OWNER="$(stat -c '%u' "$SCRIPT_DIR")"
+GROUP="$(stat -c '%g' "$SCRIPT_DIR")"
+INSTALL_SUCCEEDED=0
+
+rollback_restore() {
+  local key pub base
+  for key in "${HOST_KEYS[@]}"; do
+    base="${key##*/}"
+    if [ -n "$KEY_BACKUP" ] && [ -f "$KEY_BACKUP/$base" ]; then
+      install -m600 -o root -g root "$KEY_BACKUP/$base" /etc/ssh/
+    else
+      rm -f "/etc/ssh/$base"
+    fi
+    pub="$base.pub"
+    if [ -n "$KEY_BACKUP" ] && [ -f "$KEY_BACKUP/$pub" ]; then
+      install -m644 -o root -g root "$KEY_BACKUP/$pub" /etc/ssh/
+    else
+      rm -f "/etc/ssh/$pub"
+    fi
+  done
+  if [ "$LOCAL_EXISTED" -eq 1 ] && [ -n "$LOCAL_BACKUP" ]; then
+    install -m600 -o "$OWNER" -g "$GROUP" "$LOCAL_BACKUP" "$LOCAL_DEST"
+  else
+    rm -f "$LOCAL_DEST"
+  fi
+}
+
+cleanup_on_exit() {
+  local rc=$?
+  if [ "$INSTALL_SUCCEEDED" -ne 1 ]; then
+    warn "安装未成功，恢复 Live 环境中的 host key 和 local.nix"
+    rollback_restore
+  fi
+  exit "$rc"
+}
+trap cleanup_on_exit EXIT
 
 info "恢复 SSH host key"
 install -d -m700 /etc/ssh
@@ -134,10 +190,19 @@ for pub in "${HOST_PUBS[@]}"; do
   install -m644 -o root -g root "$pub" /etc/ssh/
 done
 
-OWNER="$(stat -c '%u' "$SCRIPT_DIR")"
-GROUP="$(stat -c '%g' "$SCRIPT_DIR")"
 info "恢复 $LOCAL_DEST"
 install -m600 -o "$OWNER" -g "$GROUP" "$P0/local/local.nix" "$LOCAL_DEST"
 
 info "开始安装: profile=$INSTALL_PROFILE disk=$DISK"
-exec "$SCRIPT_DIR/scripts/install.sh" --disk "$DISK" "--$INSTALL_PROFILE"
+set +e
+"$SCRIPT_DIR/scripts/install.sh" --disk "$DISK" "--$INSTALL_PROFILE"
+INSTALL_RC=$?
+set -e
+
+if [ "$INSTALL_RC" -eq 0 ]; then
+  INSTALL_SUCCEEDED=1
+  info "install.sh 成功退出"
+else
+  warn "install.sh 失败，退出码: $INSTALL_RC"
+fi
+exit "$INSTALL_RC"
