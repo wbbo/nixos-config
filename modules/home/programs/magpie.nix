@@ -1,8 +1,9 @@
 # magpie —— 统一模型网关/路由 CLI（官方 install.sh 安装）
 #
 # 安装脚本、pi 与 RTK 都放在用户级服务中，避免下载阻塞 Home Manager 激活。
-# Magpie 自己管理模型、网关和 Library 动态字段；本模块只补它不负责的稳定字段与
-# Linux 本机投影。
+# 本模块只补装 Magpie / Pi / RTK 本体与必要服务；billion-context、context-mode
+# 等插件不在这里安装，也不写插件清单或 Pi packages。插件由 Pi 与 Magpie
+# 各自按需管理，两边不共享包、不互相 symlink。
 { pkgs, lib, ... }:
 let
   atlassianMcp = pkgs.writeShellScript "mcp-atlassian-local" ''
@@ -13,7 +14,7 @@ let
   # 大工具（magpie / pi）的独立后台安装器。
   # 由 systemd.user.services.magpie-install-{magpie,pi} 异步调用，
   # 避免慢速大文件下载阻塞主服务 magpie-install 与彼此；安装成功后回触主服务
-  # 重跑一次以收敛配置（S3、hooks 等）。
+  # 重跑一次以收敛配置（S3、服务等）。
   toolInstall = pkgs.writeShellScript "magpie-install-tool" ''
     set -o pipefail
     TOOL="$1"

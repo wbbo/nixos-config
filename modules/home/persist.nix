@@ -55,14 +55,17 @@
       # 不可重建, 重装/回滚必须保留。迁移要点: 先 cp -a 现有内容到
       # /persist/home/<user>/Documents 再 rebuild (挂载后 @root 侧副本被遮蔽)。
       "Documents"
-      # pi 配置与模型 provider/登录态
+      # Pi 配置、模型 provider/登录态，以及 Pi 自己按需安装的插件；
+      # NixOS 只持久化，不写 packages/插件清单。
       ".pi"
       # Magpie / Winc / pigma / Firefox 等配置整目录持久化：
+      # 其中 ~/.config/magpie 只保存 Magpie 自己的数据/插件状态；NixOS
+      # 不写 plugins.json，也不安装 bili/context-mode。
       # 合并原逐子目录 bind 为一个 .config mount，减少 lsblk 挂载点数量。
       ".config"
       # 缓存只保留需要跨重装的 magpie
       ".cache/magpie"
-      # context-mode 索引/统计
+      # context-mode 索引/统计（数据目录；是否安装由 Pi/Magpie 按需决定）
       ".context-mode"
       # Thunderbird: 账户配置/服务器设置/地址簿/本地邮件都在 profile 内,
       # 不持久化则重装(@root 重建)后需重配全部邮箱账户。

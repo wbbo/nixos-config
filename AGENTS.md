@@ -69,7 +69,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `modules/nixos/secrets.nix`、`modules/nixos/persist.nix`、`modules/nixos/data-disk.nix`、`modules/nixos/snapper.nix` — 核心基础设施。
 - `modules/home/persist.nix` — 用户级持久化唯一清单。
 - `modules/nixos/mihomo-ruleset.nix` — mihomo 本地规则集（固定 upstream rev，activation 从 Nix store 复制）。
-- `modules/home/programs/magpie.nix` — AI 工具异步安装/配置投影/S3 同步/监控链。
+- `modules/home/programs/magpie.nix` — AI 工具异步安装/服务/S3 同步；不安装或写 Pi/Magpie 插件清单。
 - `build.sh`、`scripts/install.sh`、`scripts/adapt-hardware.sh`、`scripts/common.sh` — 构建与安装入口。
 - `README.md`、`doc/ai-coding.md`、`doc/fix-history.md`、`doc/wework.md` — 安装流程、工具链与历史踩坑；改相关模块前先读对应文档。
 
@@ -77,7 +77,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 
 - **运行时**：NixOS 26.11 + flakes（`nix-command`/`flakes` 已启用），系统 `x86_64-linux`；`nixpkgs`/`home-manager` 锁定 26.11；`noctalia` 刻意不跟随 nixpkgs（独立 pin，避免 quickshell/luau API 不兼容）；`impermanence` 使用自身 nixpkgs/HM 输入。
 - **工具链**：无 nixfmt/lint/formatter 配置（仓库无独立 formatter/lint 配置）；shell 语法用 `bash -n`；补丁放 `patches/` 并经 `overrideAttrs`/overlay 应用。
-- **非 Nix 工具**：Magpie / pi / rtk 由 `magpie-install.service` 补装（异步单元，详见 `doc/ai-coding.md`）到 `~/.local/bin` 等路径；bili/billion-context 与 context-mode 由 Magpie 插件管理，NixOS/Home-Manager 不安装；`modules/nixos/services.nix` 提供 nix-ld + GTK3/WebKitGTK 库闭包供 Magpie 预编译二进制运行；Flatpak 管理 WeChat/OBS/Typora/Obsidian。
+- **非 Nix 工具**：Magpie / pi / rtk 由 `magpie-install.service` 补装（异步单元，详见 `doc/ai-coding.md`）到 `~/.local/bin` 等路径；bili/billion-context 与 context-mode 不由 NixOS/Home-Manager 安装或写清单，由 Pi 与 Magpie 各自按需安装；NixOS 只持久化 `~/.config/magpie`、`~/.pi` 等数据目录。`modules/nixos/services.nix` 提供 nix-ld + GTK3/WebKitGTK 库闭包供 Magpie 预编译二进制运行；Flatpak 管理 WeChat/OBS/Typora/Obsidian。
 - **Magpie 端口**：网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`（key 在 `~/.config/magpie/web.env`）；S3 同步是共享配置权威源，本机只做本地投影收敛。
 - **Git**：`.gitignore` 采用白名单模式（`*` + `!*/` + 扩展名放行），新增文件类型必须显式用 `!` 放行；提交遵循下方 Commit & Pull Request 约定。
 

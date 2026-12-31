@@ -10,8 +10,12 @@
 | Magpie | 本地网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`、模型路由、Library 同步 |
 | Codex CLI | 终端 Coding Agent，直连 Magpie |
 | pi | 终端 Coding Agent，插件与本地扩展由 `~/.pi/agent` 管理 |
-| context-mode | 大输出治理、索引与代码执行；由 Magpie 插件安装，NixOS 不安装 |
+| context-mode | 大输出治理、索引与代码执行；由 Pi 或 Magpie 各自按需安装，NixOS 不安装、不写清单 |
 | agent-setup | Magpie Library skill；维护 Codex 状态行、Pi `single-footer.ts` |
+
+> bili/billion-context 与 context-mode 都由各 Agent/工具自己按需安装；NixOS 只声明
+> `~/.config/magpie`、`~/.pi` 等数据目录的持久化，不写插件清单，也不创建两边共享的
+> 包目录或 symlink。
 
 ## Codex
 
@@ -33,10 +37,11 @@ base_url = "http://127.0.0.1:3425/v1"
 
 Codex 不再经过 8788 或额外代理链。`modules/home/programs/magpie.nix` 只保留：
 
-- Magpie 模型/网关配置
-- Codex hook 与状态行投影
-- RTK 工具链准备
-- 项目 trust 与稳定 TUI 字段
+- Magpie / Pi / RTK 工具与服务安装
+- Magpie 的最小引导（S3、Web key）
+- 不写 Codex/Pi 配置，不写插件清单，不安装 bili/context-mode
+
+Codex 与 Pi 的配置文件由各自工具/Magpie 同步管理，NixOS 不覆盖。
 
 验证：
 
