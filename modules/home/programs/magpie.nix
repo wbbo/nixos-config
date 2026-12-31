@@ -10,301 +10,6 @@ let
     exec ${pkgs.uv}/bin/uvx mcp-atlassian "$@"
   '';
 
-  hookProjector = pkgs.writeShellScript "magpie-hook-projector" ''
-    set -euo pipefail
-
-    # S3 Library 里有两个 Windows 专用 bili hook。Magpie 没有 per-machine hook
-    # override，又会在每次 S3 同步后原样写回，所以这里只对当前 Linux 用户的
-    # agent 配置做幂等投影，不修改共享的 library.json。
-    ${(pkgs.python3.withPackages (ps: [ ps.tomlkit ])).interpreter} - <<'PY'
-import json
-import os
-from pathlib import Path
-import re
-import sys
-import tempfile
-import tomlkit
-
-HOME = Path.home()
-WINDOWS_PATH = re.compile(r"[A-Za-z]:[/\\]")
-
-
-def write_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    tmp = Path(name)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        try:
-            tmp.chmod(path.stat().st_mode & 0o777)
-        except FileNotFoundError:
-            tmp.chmod(0o600)
-        tmp.replace(path)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def hook_commands(entry: dict) -> list[str]:
-    commands = []
-    if isinstance(entry.get("command"), str):
-        commands.append(entry["command"])
-    for handler in entry.get("hooks") or []:
-        if isinstance(handler, dict) and isinstance(handler.get("command"), str):
-            commands.append(handler["command"])
-    return commands
-
-
-def prune_windows_hooks(doc: dict) -> bool:
-    hooks = doc.get("hooks")
-    if not isinstance(hooks, dict):
-        return False
-    before = json.dumps(hooks, sort_keys=True, ensure_ascii=False)
-    for event, entries in list(hooks.items()):
-        if not isinstance(entries, list):
-            continue
-        kept = []
-        seen = set()
-        for entry in entries:
-            if not isinstance(entry, dict):
-                kept.append(entry)
-                continue
-            commands = hook_commands(entry)
-            is_bili = any("billion-context" in command for command in commands)
-            is_windows = any(WINDOWS_PATH.search(command) for command in commands)
-            if is_bili and is_windows:
-                continue
-            if is_bili:
-                key = json.dumps(entry, sort_keys=True, ensure_ascii=False)
-                if key in seen:
-                    continue
-                seen.add(key)
-            kept.append(entry)
-        hooks[event] = kept
-    return json.dumps(hooks, sort_keys=True, ensure_ascii=False) != before
-
-
-def normalize_codex() -> None:
-    path = HOME / ".codex" / "hooks.json"
-    if not path.exists():
-        return
-    raw = path.read_bytes()
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    try:
-        doc = json.loads(raw.decode("utf-8-sig"))
-    except Exception as exc:
-        print(f"警告: 跳过 Codex hooks 投影({exc})", file=sys.stderr)
-        return
-    if not isinstance(doc, dict):
-        return
-    before = json.dumps(doc, sort_keys=True, ensure_ascii=False)
-    hooks = doc.get("hooks")
-    if isinstance(hooks, dict):
-        for event in list(hooks):
-            entries = hooks[event]
-            if not isinstance(entries, list):
-                continue
-            # Codex 已不接 bili；这里只清掉历史遗留的 bili hook。
-            hooks[event] = [
-                entry for entry in entries
-                if not any("billion-context" in cmd for cmd in hook_commands(entry))
-            ]
-            if not hooks[event]:
-                del hooks[event]
-    if not hooks:
-        doc.pop("hooks", None)
-    if json.dumps(doc, sort_keys=True, ensure_ascii=False) == before:
-        return
-    encoded = (b"\xef\xbb\xbf" if bom else b"") + (
-        json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-    ).encode()
-    write_atomic(path, encoded)
-
-
-def normalize_codex_config() -> None:
-    path = HOME / ".codex" / "config.toml"
-    if not path.exists():
-        return
-    raw = path.read_bytes()
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    try:
-        doc = tomlkit.parse(raw.decode("utf-8-sig"))
-    except Exception as exc:
-        print(f"警告: 跳过 Codex config.toml 投影({exc})", file=sys.stderr)
-        return
-    changed = False
-
-    # Codex 直连 Magpie，不再经过 billion-context 的 8788 代理。
-    # 旧配置可能仍带 /bili/ 前缀；这里幂等还原为直连地址。
-    bili_prefixes = (
-        "http://127.0.0.1:8788/bili/",
-        "http://localhost:8788/bili/",
-    )
-
-    def unwrap_str(value):
-        if value is None:
-            return None
-        if hasattr(value, "unwrap"):
-            value = value.unwrap()
-        return value if isinstance(value, str) else None
-
-    def unwrap_bili_url(value):
-        if not isinstance(value, str):
-            return None
-        for prefix in bili_prefixes:
-            if value.startswith(prefix):
-                rest = value.removeprefix(prefix)
-                if rest.startswith(("http://127.0.0.1:3425", "http://localhost:3425")):
-                    return rest
-        return None
-
-    for key in ("openai_base_url", "experimental_realtime_ws_base_url"):
-        direct = unwrap_bili_url(unwrap_str(doc.get(key)))
-        if direct is not None:
-            doc[key] = direct
-            changed = True
-    providers = doc.get("model_providers")
-    if isinstance(providers, dict):
-        magpie = providers.get("magpie")
-        if isinstance(magpie, dict):
-            direct = unwrap_bili_url(unwrap_str(magpie.get("base_url")))
-            if direct is not None:
-                magpie["base_url"] = direct
-                changed = True
-
-    hooks = doc.get("hooks")
-    hook_events = set()
-    try:
-        codex_hooks = json.loads(
-            (HOME / ".codex" / "hooks.json").read_text(encoding="utf-8-sig")
-        )
-        hook_events = set((codex_hooks.get("hooks") or {}).keys())
-    except Exception:
-        pass
-    if isinstance(hooks, dict):
-        state = hooks.get("state")
-        if isinstance(state, dict):
-            user_hooks_prefix = f"{HOME / '.codex' / 'hooks.json'}:"
-            for key in list(state):
-                if (
-                    "billion-context" in key
-                    or (
-                        key.startswith(user_hooks_prefix)
-                        and ":session_start:" in key
-                        and "SessionStart" not in hook_events
-                    )
-                ):
-                    # 仅清掉旧的「用户级 hooks.json」孤儿条目；插件级信任键
-                    # （如 context-mode@context-mode:.codex-plugin/hooks.json:…）
-                    # 必须保留，否则 context-mode 的 SessionStart hook 变成 untrusted。
-                    del state[key]
-                    changed = True
-            if not state:
-                del hooks["state"]
-    if not hooks:
-        doc.pop("hooks", None)
-    if not changed:
-        return
-    encoded = (b"\xef\xbb\xbf" if bom else b"") + tomlkit.dumps(doc).encode()
-    write_atomic(path, encoded)
-
-
-def ensure_pi_settings() -> None:
-    path = HOME / ".pi" / "agent" / "settings.json"
-    pi_prefix = str(HOME / ".local" / "share" / "pi")
-    desired = {
-        "npmCommand": ["npm", "--prefix", pi_prefix],
-        # pi 默认的自更新会执行 `npm ... install -g`；本机 pi 是 prefix 内非全局安装，
-        # 必须改用同一 prefix 的非 -g 安装，避免更新到 lib/node_modules 后 CLI 仍指向旧目录。
-        "selfUpdateCommand": ["npm", "--prefix", pi_prefix, "install", "{installSpec}"],
-    }
-    # Magpie 开启 agents' settings 同步（sync.json 的 agentFiles）时，pi 的
-    # compaction 由 Magpie 同步值决定，nix 投影不再覆盖。
-    sync_path = HOME / ".config" / "magpie" / "sync.json"
-    agent_sync = False
-    if sync_path.exists():
-        try:
-            agent_sync = json.loads(sync_path.read_text(encoding="utf-8")).get("agentFiles") is True
-        except Exception:
-            agent_sync = False
-    if not agent_sync:
-        # pi 默认要到窗口减 reserveTokens（1000000-16384≈983616，98%）才自动压缩；
-        # 网关给 group/deepseek-flash 的窗口是 1000000，reserve 200000 使其在
-        # 800000（80%）触发，与 Codex 的 80% 阈值对齐。
-        desired["compaction"] = {
-            "enabled": True,
-            "keepRecentTokens": 20000,
-            "modelOverrides": {
-                "magpie/group/deepseek-flash": {"reserveTokens": 200000},
-            },
-        }
-    bom = False
-    if path.exists():
-        raw = path.read_bytes()
-        bom = raw.startswith(b"\xef\xbb\xbf")
-        try:
-            doc = json.loads(raw.decode("utf-8-sig"))
-        except Exception as exc:
-            print(f"警告: 跳过 pi 设置投影({exc})", file=sys.stderr)
-            return
-        if not isinstance(doc, dict):
-            return
-        if all(doc.get(key) == value for key, value in desired.items()):
-            return
-    else:
-        doc = {}
-    # NixOS 的 npm 全局 prefix 是只读 /nix/store，pi 的 npm 操作必须指向
-    # 可写 prefix（与 magpie-install-pi 的 PI_PREFIX 保持一致）；未开启 agent 同步时
-    # 同时固定自动压缩阈值（80%）。只管理这些字段。
-    doc.update(desired)
-    encoded = (b"\xef\xbb\xbf" if bom else b"") + (
-        json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-    ).encode()
-    write_atomic(path, encoded)
-
-
-normalize_codex()
-normalize_codex_config()
-ensure_pi_settings()
-PY
-  '';
-
-  biliGuards = pkgs.writeShellScript "bili-guards" ''
-    set -euo pipefail
-    CFG="$HOME/.config/billion-context/billion-context.json"
-    ${pkgs.coreutils}/bin/mkdir -p "$(${pkgs.coreutils}/bin/dirname "$CFG")"
-    if ! ${pkgs.jq}/bin/jq -e . "$CFG" >/dev/null 2>&1; then
-      printf '{"providers":{}}\n' > "$CFG"
-    fi
-    TMP="$CFG.tmp.$$"
-    ${pkgs.jq}/bin/jq '.compress.requireNudge = true | .compress.requireRecommendation = true | .autoUpdate = false' "$CFG" > "$TMP"
-    if ${pkgs.diffutils}/bin/cmp -s "$TMP" "$CFG"; then
-      ${pkgs.coreutils}/bin/rm -f "$TMP"
-    else
-      ${pkgs.coreutils}/bin/chmod --reference="$CFG" "$TMP" 2>/dev/null || ${pkgs.coreutils}/bin/chmod 600 "$TMP"
-      ${pkgs.coreutils}/bin/mv "$TMP" "$CFG"
-    fi
-    ${pkgs.coreutils}/bin/chmod 600 "$CFG"
-  '';
-  hookWatch = pkgs.writeShellScript "magpie-hook-watch" ''
-    set -o pipefail
-    ${hookProjector}
-    ${biliGuards}
-    ${pkgs.coreutils}/bin/mkdir -p "$HOME/.config/billion-context"
-    ${pkgs.inotify-tools}/bin/inotifywait -m \
-      -e close_write,move,create --format '%w%f' \
-      "$HOME" "$HOME/.codex" "$HOME/.config/billion-context" |
-      while IFS= read -r file; do
-        case "$file" in
-          */.codex/hooks.json|*/.codex/config.toml) ${hookProjector} ;;
-          */billion-context/billion-context.json) ${biliGuards} || true ;;
-        esac
-      done
-  '';
-
   # 大工具（magpie / codex / pi）的独立后台安装器。
   # 由 systemd.user.services.magpie-install-{magpie,codex,pi} 异步调用，
   # 避免慢速大文件下载阻塞主服务 magpie-install 与彼此；安装成功后回触主服务
@@ -470,21 +175,6 @@ PY
         exit 1
       fi
     fi
-    if [ -x "$RTK_BIN" ]; then
-      RTK_AFTER="$("$RTK_BIN" --version 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $2; exit}')"
-      RTK_NEW=$(printf '%s' "$RTK_AFTER" | ${pkgs.gawk}/bin/awk -F. '
-        NR == 1 { if ($1+0 > 0 || $2+0 >= 50) print 1; else print 0 }
-      ')
-      if [ "$RTK_NEW" = 1 ]; then
-        if [ ! -f "$HOME/.codex/hooks.json" ] \
-          || ! ${pkgs.jq}/bin/jq -e '
-            [(.hooks.PreToolUse // [])[] | .hooks // [] | .[] | .command // ""]
-            | any(contains("rtk hook codex"))
-          ' "$HOME/.codex/hooks.json" >/dev/null 2>&1; then
-          "$HOME/.local/bin/magpie" library rtk on codex >/dev/null 2>&1 || true
-        fi
-      fi
-    fi
   '';
 
   biliInstall = pkgs.writeShellScript "magpie-install-bili" ''
@@ -521,16 +211,6 @@ PY
       # Agent 侧 bili 插件/MCP 是否启用由 Magpie 资源库（billion-context）与 bili 自身管理；
       # 这里只保证代码包与 CLI，不自动写 library MCP，
       # 避免把用户在 Magpie 里关掉的开关在下次 timer/rebuild 时重新打开。
-    fi
-    ATL_LOCAL="$HOME/.local/bin/mcp-atlassian-local"
-    [ -x "$ATL_LOCAL" ] || ATL_LOCAL="${atlassianMcp}"
-    if [ -x "$ATL_LOCAL" ]; then
-      if ! "$HOME/.local/bin/magpie" library mcp show atlassian 2>/dev/null | ${pkgs.jq}/bin/jq -e \
-        --arg cmd "$ATL_LOCAL" '
-          .command == $cmd and ((.args // []) == [])
-        ' >/dev/null 2>&1; then
-        "$HOME/.local/bin/magpie" library mcp here atlassian "$ATL_LOCAL" >/dev/null 2>&1 || true
-      fi
     fi
     if [ "$rc" != 0 ]; then
       echo "警告: pi 的 billion-context 安装失败，稍后自动重试（journalctl --user -u magpie-install-bili）"
@@ -581,6 +261,11 @@ PY
     set -o pipefail
     ${toolPath}
     [ -x "$HOME/.local/bin/magpie" ] || exit 0
+    SYNC_CONFIG="$HOME/.config/magpie/sync.json"
+    if [ -r "$SYNC_CONFIG" ]; then
+      echo "==> Magpie sync.json 已存在，保持 Magpie 配置"
+      exit 0
+    fi
     S3_AK="/run/secrets/magpie-s3-access-key-id"
     S3_SK="/run/secrets/magpie-s3-secret-access-key"
     S3_BUCKET="/run/secrets/magpie-s3-bucket"
@@ -623,13 +308,6 @@ PY
     _sd start magpie.service --no-block || true
   '';
 
-  configProjection = pkgs.writeShellScript "magpie-install-config" ''
-    set -o pipefail
-    ${toolPath}
-    ${hookProjector} || true
-    ${biliGuards} || echo "警告: bili 压缩守卫投影失败（稍后由 watcher 重试）"
-  '';
-
 in
 {
   # Codex 沙箱依赖 bubblewrap；RTK 需要 ≥0.50 才能支持 Codex hook，而 nixpkgs
@@ -642,11 +320,6 @@ in
   # rebuild 更新而路径不变，且避免单文件脚本直接进 home.packages 无法并入环境。
   home.file.".local/bin/mcp-atlassian-local".source = atlassianMcp;
 
-  # 本机 Codex hook 投影；Magpie 同步回写后由 magpie-hooks-watch 再次收敛。
-  home.activation.magpie-hooks = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    ${hookProjector} || true
-  '';
-
   # Magpie Web（与网关同进程）的长期登录 key。不把 key 写进 Nix store：
   # 首次激活生成 0600 的 ~/.config/magpie/web.env，之后保持稳定。
   home.activation.magpie-web-key = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -658,144 +331,6 @@ in
       printf 'MAGPIE_WEB_KEY=%s\n' "$(${pkgs.openssl}/bin/openssl rand -hex 16)" > "$KEY_FILE"
     fi
     chmod 600 "$KEY_FILE"
-  '';
-
-  # bili 压缩守卫：requireNudge（20 轮 nudge 信用窗）+ requireRecommendation
-  # （只折 bili 推荐集合）。只拦截模型自主发起的可选折叠；溢出兜底不受影响。
-  # 幂等合并进 magpie/bili 写的 ~/.config/billion-context/billion-context.json；
-  # HM 激活、magpie-install 收尾与 hookWatch 监听变化时都会收敛，避免 S3 回写覆盖。
-  home.activation.bili-guards = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    ${biliGuards}
-  '';
-
-  # Codex 的稳定偏好（TUI 展示、项目信任等）按字段合并；model/provider、
-  # model_catalog_json、openai_base_url、model_providers、mcp_servers 和
-  # hooks.state 等 Magpie/Codex 动态字段保持原样。
-  home.activation.codex-settings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    CFG="$HOME/.codex/config.toml"
-    mkdir -p "$(dirname "$CFG")"
-    ${(pkgs.python3.withPackages (ps: [ ps.tomlkit ])).interpreter} - "$CFG" <<'PY'
-import os
-import json
-import sys
-from pathlib import Path
-import tempfile
-import tomlkit
-
-HOME = Path.home()
-# Magpie 开启 agents' settings 同步（sync.json 的 agentFiles）时，Codex 的
-# async_compaction 等 Agent 自身配置以 Magpie 同步值为准，不在这里覆盖。
-sync_path = HOME / ".config" / "magpie" / "sync.json"
-agent_sync = False
-if sync_path.exists():
-    try:
-        agent_sync = json.loads(sync_path.read_text(encoding="utf-8")).get("agentFiles") is True
-    except Exception:
-        agent_sync = False
-path = Path(sys.argv[1])
-if path.exists():
-    raw = path.read_bytes()
-    has_bom = raw.startswith(b"\xef\xbb\xbf")
-    text = raw.decode("utf-8-sig")
-    try:
-        doc = tomlkit.parse(text)
-    except Exception as exc:
-        print(f"警告: 跳过 Codex config.toml 合并({exc})", file=sys.stderr)
-        raise SystemExit(0)
-else:
-    has_bom = False
-    doc = tomlkit.document()
-
-def table(parent, name):
-    value = parent.get(name)
-    if value is None:
-        parent[name] = tomlkit.table()
-    elif not isinstance(value, dict):
-        raise TypeError(f"{name} 不是 TOML 表")
-    return parent[name]
-
-try:
-    doc["plan_mode_reasoning_effort"] = "max"
-    doc["suppress_unstable_features_warning"] = True
-    # 本仓库 AGENTS.md 约 60KB，Codex 默认 32KB 读断后会告警降级；放宽到 64KB。
-    doc["project_doc_max_bytes"] = 65536
-
-    features = table(doc, "features")
-    features["goals"] = True
-    # 上下文自动压缩统一 80%：Codex 前台阈值由 Magpie 写入
-    # ~/.codex/magpie-models.json（agentCompactPcts.codex=80），后台异步压缩
-    # 阈值写在 features.async_compaction 表里。
-    # Magpie 开启 agents' settings 同步时，async_compaction 由 Magpie 管理，不再覆盖。
-    if not agent_sync:
-        if not isinstance(features.get("async_compaction"), dict):
-            features["async_compaction"] = tomlkit.table()
-        async_compaction = features["async_compaction"]
-        async_compaction["enabled"] = True
-        async_compaction["model_async_compact_threshold_percent"] = 80
-    # Codex 0.178/0.179 中自定义 status line provider 与内置 [tui].status_line
-    # 互斥（选中 provider 后 refresh_provider_footer 直接 return，内置字段整段不渲染），
-    # 因此优先显示内置 status_line，不启用 Magpie 的 Codex provider。
-    if "tui_extensions_statusline" in features:
-        del features["tui_extensions_statusline"]
-
-    tui = table(doc, "tui")
-    for key, value in {
-        "status_line": [
-            "current-dir",
-            "git-branch",
-            "model-with-reasoning",
-            "context-used",
-            "used-tokens",
-            "estimated-thread-cost",
-        ],
-        "screen_reader_detection_done": True,
-        "status_line_use_colors": True,
-        "terminal_title": ["activity", "thread-title"],
-        "sidebar_width_percent": 34,
-        "agents_overview_grouping": "project",
-        "resume_cwd": "session",
-        "session_picker_view": "dense",
-    }.items():
-        tui[key] = value
-    if "status_line_provider" in tui:
-        del tui["status_line_provider"]
-
-    servers = table(doc, "mcp_servers")
-    if "quota_line" in servers:
-        del servers["quota_line"]
-
-    projects = table(doc, "projects")
-    for project in (str(HOME / "code" / "nixos-config"),):
-        entry = table(projects, project)
-        entry["trust_level"] = "trusted"
-
-    rendered = tomlkit.dumps(doc)
-except Exception as exc:
-    print(f"警告: 跳过 Codex config.toml 合并({exc})", file=sys.stderr)
-    raise SystemExit(0)
-
-fd, tmp_name = tempfile.mkstemp(prefix=".config.toml.", dir=path.parent)
-tmp = Path(tmp_name)
-try:
-    with os.fdopen(fd, "wb") as stream:
-        if has_bom:
-            stream.write(b"\xef\xbb\xbf")
-        stream.write(rendered.encode("utf-8"))
-        stream.flush()
-        os.fsync(stream.fileno())
-    try:
-        tmp.chmod(path.stat().st_mode & 0o777)
-    except FileNotFoundError:
-        tmp.chmod(0o600)
-    tmp.replace(path)
-except Exception:
-    try:
-        os.close(fd)
-    except OSError:
-        pass
-    tmp.unlink(missing_ok=True)
-    raise
-PY
   '';
 
   # 旧版本曾把 bili 共享守护声明为 bili.service，也用过固定 8787 的
@@ -869,17 +404,6 @@ PY
     script = servicesStart;
     after = [ "magpie-install-bili.service" ];
   };
-  systemd.user.services.magpie-install-config = mkTaskUnit {
-    description = "异步收敛本机 hooks / 模型 / 思考档位投影";
-    timeout = "5min";
-    script = configProjection;
-    after = [
-      "magpie-install-bili.service"
-      "magpie-install-context-mode.service"
-      "magpie-install-s3.service"
-    ];
-  };
-
   systemd.user.services.magpie-install = {
     Unit = {
       Description = "异步调度 magpie / Codex / pi 补装与配置任务";
@@ -918,15 +442,14 @@ PY
         done
 
         # 2) 非下载/配置类任务同样拆成独立后台单元；一次 start 在同一事务中，
-        #    由 config/services 单元的 After= 保证顺序（rtk/bili/context-mode/s3 之后）。
+        #    由 services 单元的 After= 保证顺序（rtk/bili/context-mode/s3 之后）。
         echo "==> 异步触发配置任务单元"
         _sd start --no-block \
           magpie-install-rtk.service \
           magpie-install-bili.service \
           magpie-install-context-mode.service \
           magpie-install-s3.service \
-          magpie-install-services.service \
-          magpie-install-config.service || FAIL=1
+          magpie-install-services.service || FAIL=1
 
         if [ "$FAIL" = 1 ]; then
           echo "警告: 部分异步单元触发失败（下次 timer 重试）"
@@ -950,18 +473,6 @@ PY
 
   # S3/Library 每 3 分钟可能把共享 hooks 写回本机；用轻量路径监视服务
   # 把 Codex 投影重新收敛，不改共享 library.json，也不影响其他设备。
-  systemd.user.services.magpie-hooks-watch = {
-    Unit.Description = "监视 Codex 配置并维护本机 hook 投影";
-    Service = {
-      Type = "simple";
-      ExecStart = hookWatch;
-      Restart = "on-failure";
-      RestartSec = "5s";
-    };
-    Install.WantedBy = [ "default.target" ];
-  };
-
-
   systemd.user.services.magpie = {
     Unit = {
       Description = "magpie model gateway";
