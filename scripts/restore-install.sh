@@ -94,6 +94,11 @@ if ! (cd "$P0" && sha256sum -c SHA256SUMS); then
   die "P0 校验失败，拒绝恢复"
 fi
 
+if [ -x "$SCRIPT_DIR/scripts/check-stale-paths.sh" ]; then
+  "$SCRIPT_DIR/scripts/check-stale-paths.sh" --p0-dir "$P0" \
+    || die "发现旧 P0 路径引用，拒绝继续"
+fi
+
 if [ "$CHECK_ONLY" -eq 1 ]; then
   info "校验通过；--check-only 不修改 /etc/ssh，不执行安装"
   exit 0
