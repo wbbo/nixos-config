@@ -43,18 +43,18 @@ let
         fi
         ;;
       pi)
-        PI_PREFIX="$HOME/.local/share/pi"
-        PI_ENTRY="$PI_PREFIX/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+        PI_ENTRY="$HOME/.local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
         if [ -x "$HOME/.local/bin/pi" ] && "$HOME/.local/bin/pi" --version >/dev/null 2>&1; then
           echo "pi 已就绪，跳过安装"
         else
           rm -f "$HOME/.local/bin/pi"
-          echo "==> [后台] 安装 pi（@earendil-works/pi-coding-agent，npm）"
-          mkdir -p "$PI_PREFIX"
-          if (cd /tmp && ${pkgs.coreutils}/bin/timeout 900 ${pkgs.nodejs}/bin/npm install --prefix "$PI_PREFIX" @earendil-works/pi-coding-agent@latest) \
+          echo "==> [后台] 安装 pi（@earendil-works/pi-coding-agent，npm 全局装到 ~/.local）"
+          # 显式 --prefix ~/.local（与 node.nix 的 ~/.npmrc 一致，双保险）：bin 落在
+          # PATH 内的 ~/.local/bin，包体是标准 <prefix>/lib/node_modules 布局 ——
+          # pi 的自更新 (pi update) 靠该布局推断安装方式，装别处会被拒绝自更新。
+          # bin 软链由 npm 自己创建，无需手动 ln。
+          if ${pkgs.coreutils}/bin/timeout 900 ${pkgs.nodejs}/bin/npm install -g --prefix "$HOME/.local" @earendil-works/pi-coding-agent@latest \
             && [ -f "$PI_ENTRY" ]; then
-            chmod +x "$PI_ENTRY"
-            ln -sfn "$PI_ENTRY" "$HOME/.local/bin/pi"
             echo "pi 安装完成: $("$HOME/.local/bin/pi" --version 2>/dev/null)"
           else
             echo "警告: pi 后台安装失败，稍后自动重试（journalctl --user -u magpie-install-pi）"

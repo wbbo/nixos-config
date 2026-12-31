@@ -2,7 +2,7 @@
 # nvm 是 bash 实现, 用 nvm.fish 插件接入 fish (conf.d 自动加载)
 # nvm/nvm.fish 补装走用户级 systemd 服务 (同 magpie.nix): linger 常驻开机即异步拉起,
 # 不阻塞启动。曾为 HM 激活钩子 —— boot 期串行下载拖慢激活。
-{ pkgs, lib, ... }:
+{ pkgs, lib, config, ... }:
 {
   home.packages = with pkgs; [
     nodejs
@@ -11,6 +11,15 @@
     # 注: 10.34.1 起收紧远程 tarball 完整性校验, 个别旧 lockfile 需重锁。
     pnpm_10
   ];
+
+  # npm 全局 prefix 指到 ~/.local: nixpkgs 的 npm 默认全局 prefix 在只读 Nix
+  # store 里 (npm install -g 直接失败), 指到 ~/.local 后 bin 落在已在 PATH 的
+  # ~/.local/bin, 包体在 ~/.local/lib/node_modules (标准 <prefix>/lib 布局,
+  # 整目录随 .local 持久化)。pi 的自更新 (pi update) 依赖这个布局推断
+  # "全局 npm 安装" (要求父目录为 lib), 否则拒绝自更新。
+  # ~/.npmrc 在 home 根下、非持久化目录, 故必须由 HM 声明式落位。
+  # nvm 交互环境会在 use 时用 NPM_CONFIG_PREFIX 覆盖它, 互不影响。
+  home.file.".npmrc".text = "prefix=\${HOME}/.local\n";
 
   systemd.user.services.nvm-install = {
     Unit.Description = "补装 nvm + nvm.fish (缺失才下载; 已装秒退)";

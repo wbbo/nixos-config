@@ -46,10 +46,11 @@ codex doctor
 
 ## Pi
 
-安装位置：
+安装位置（npm 全局装到 ~/.local，`pi update` 依赖该布局自更新；
+2027-01-01 迁移，原 `~/.local/share/pi` --prefix 安装已废弃删除）：
 
 ```text
-~/.local/share/pi
+~/.local/lib/node_modules/@earendil-works/pi-coding-agent
 ~/.local/bin/pi
 ```
 
