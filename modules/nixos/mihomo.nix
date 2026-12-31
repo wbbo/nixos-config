@@ -54,8 +54,26 @@ let
   };
   mihomoDataChown = pkgs.writeShellScript "mihomo-data-chown" ''
     set -eu
-    ${pkgs.coreutils}/bin/install -d -o mihomo -g mihomo -m 0700 /persist/var/lib/mihomo
-    ${pkgs.coreutils}/bin/chown -R --no-dereference mihomo:mihomo /persist/var/lib/mihomo
+    Dir=/persist/var/lib/mihomo
+
+    # DynamicUser 在 restart 窗口内可能尚未重新分配；先等待用户出现，
+    # 避免 install -o mihomo 因 "invalid user" 让 activation 失败。
+    i=0
+    while ! ${pkgs.coreutils}/bin/id -u mihomo >/dev/null 2>&1; do
+      i=$((i + 1))
+      [ "$i" -lt 50 ] || break
+      ${pkgs.coreutils}/bin/sleep 0.1
+    done
+
+    if uid="$(${pkgs.coreutils}/bin/id -u mihomo 2>/dev/null)"; then
+      gid="$(${pkgs.coreutils}/bin/id -g mihomo)"
+      ${pkgs.coreutils}/bin/install -d -o "$uid" -g "$gid" -m 0700 "$Dir"
+      ${pkgs.coreutils}/bin/chown -R --no-dereference "$uid:$gid" "$Dir"
+    else
+      # 极端窗口仍无用户：保留既有目录属主（通常已是上一轮动态 UID），
+      # 只校正目录权限，避免 activation 硬失败；服务下次启动可继续接管。
+      ${pkgs.coreutils}/bin/install -d -m 0700 "$Dir"
+    fi
   '';
 in {
   options.mihomo-ui = lib.mkOption {
