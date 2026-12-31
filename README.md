@@ -116,6 +116,34 @@ wbb@10.65.4.29:/home/wbb/offline-backup/
 
 该目录与 4.29 主归档在同一主机，**不是异地备份**；应再复制到外部加密介质。host key 和 backup key 都丢失时无法解密现有 secrets，只能重建。
 
+## 旧 P0 路径检查
+
+扫描仓库：
+
+```bash
+./scripts/check-stale-paths.sh
+```
+
+扫描 P0 目录：
+
+```bash
+sudo ./scripts/check-stale-paths.sh --p0-dir /root/nixos-p0-backup
+```
+
+负向测试：临时写入旧路径，确认脚本返回 `STALE_COUNT=1` 和 `RC=1`：
+
+```bash
+tmp=$(mktemp -d)
+legacy_prefix=/root/sops-backup-
+legacy_path="${legacy_prefix}offline"
+printf '%s\n' "$legacy_path" > "$tmp/stale.txt"
+./scripts/check-stale-paths.sh --no-repo --p0-dir "$tmp"
+echo "RC=$?"
+rm -rf "$tmp"
+```
+
+CI 和 `restore-install.sh --check-only` 已自动执行该检查。
+
 ## 文件系统与安全
 
 `hosts/default/disks.nix` 由 disko 管理：
