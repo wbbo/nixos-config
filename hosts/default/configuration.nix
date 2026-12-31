@@ -47,6 +47,6 @@
   # scripts/build.sh 的 --desktop/--headless），这里不再保留同名死选项。
 
   # https://nixos.org/manual/nixos/stable/options#opt-system.stateVersion
-  # 保持首次安装时的值，勿随 NixOS 版本升级修改（改了会触发数据迁移/破坏兼容）
-  system.stateVersion = "26.05";
+  # 26.11 迁移：按用户确认明确提升 stateVersion；不要无故再改
+  system.stateVersion = "26.11";
 }

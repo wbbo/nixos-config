@@ -44,8 +44,8 @@
   home = {
     username = mainUser;
     homeDirectory = "/home/${mainUser}";
-    # 保持首次安装时的值，勿随 NixOS/HM 版本升级修改
-    stateVersion = "26.05";
+    # 26.11 迁移：按用户确认明确提升 stateVersion；不要无故再改
+    stateVersion = "26.11";
   };
 
   # GTK 应用光标主题 —— 与系统 XCURSOR_THEME (modules/nixos/desktop.nix) /
