@@ -17,13 +17,28 @@
 
 > 下文示例默认 `P0=/root/nixos-p0-backup`；如果从 4.29 归档恢复，先用该机 SSH 私钥在 4.29 上解密，再通过加密通道把所需文件取回，路径赋给 `P0`。
 
+### 0. 最快重装：一条命令（继承旧身份）
+
+前提：Live ISO 已 clone 本仓库，P0 已解包为目录。
+
+```bash
+sudo ./scripts/restore-install.sh \
+  --p0 /path/to/nixos-p0-backup \
+  --disk /dev/nvme0n1 \
+  --desktop
+```
+
+脚本会校验 P0 的 `SHA256SUMS`、恢复 host key 和 `local.nix`，然后调用 `scripts/install.sh`。它不生成新 host key，也不修改 `.sops.yaml` 或 secrets。默认 headless；只校验不安装可加 `--check-only`。
+
+> 只适用于旧机退役、新机继承旧 host key 的场景；新旧机并存时改用下方 B 方案。
+
 ### 1. 选择 host key 方案
 
 `secrets.yaml` 用 host key 解密，先决定：
 
 **A. 旧机退役，新机继承旧身份（最简单）**
 
-从 P0 备份恢复旧 host key：
+优先使用上面的 `restore-install.sh` 一条命令。需要手动恢复时：
 
 ```bash
 P0="${P0:-/root/nixos-p0-backup}"
@@ -209,6 +224,7 @@ flake.nix
 build.sh
 scripts/install.sh
 scripts/adapt-hardware.sh
+scripts/restore-install.sh
 hosts/default/
   configuration.nix
   disks.nix
