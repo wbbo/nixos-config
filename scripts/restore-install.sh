@@ -18,7 +18,7 @@ usage() {
   cat <<'EOF'
 用法: sudo ./scripts/restore-install.sh [选项]
 
-从 P0 备份恢复 host key 和 local.nix，然后调用 scripts/install.sh。
+从 P0 备份恢复 host key 和 local.nix，然后通过 build.sh 调用安装流程。
 
 选项:
   --p0 <目录>        P0 备份目录（默认 /root/nixos-p0-backup）
@@ -33,6 +33,7 @@ usage() {
   - 只在 Live ISO 下执行实际恢复；--check-only 可随时运行。
   - P0 必须包含 host-ssh/、local/local.nix 和 SHA256SUMS。
   - 本脚本不生成新 host key，也不执行 sops updatekeys。
+  - Live 下 build.sh 会自动转发到 install.sh；日常环境不会进入安装流程。
   - 与 install.sh 的固化范围一致：只恢复 ed25519 + rsa host key；
     mldsa44 host key 保留在 P0，不参与安装。
 EOF
@@ -195,14 +196,14 @@ install -m600 -o "$OWNER" -g "$GROUP" "$P0/local/local.nix" "$LOCAL_DEST"
 
 info "开始安装: profile=$INSTALL_PROFILE disk=$DISK"
 set +e
-"$SCRIPT_DIR/scripts/install.sh" --disk "$DISK" "--$INSTALL_PROFILE"
+"$SCRIPT_DIR/build.sh" -d "$DISK" "--$INSTALL_PROFILE"
 INSTALL_RC=$?
 set -e
 
 if [ "$INSTALL_RC" -eq 0 ]; then
   INSTALL_SUCCEEDED=1
-  info "install.sh 成功退出"
+  info "build.sh 成功退出"
 else
-  warn "install.sh 失败，退出码: $INSTALL_RC"
+  warn "build.sh 失败，退出码: $INSTALL_RC"
 fi
 exit "$INSTALL_RC"
