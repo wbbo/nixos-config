@@ -70,10 +70,10 @@ in {
 
     shellAliases = {
       cat = "bat --paging=never";
-      ls = "eza --icons";
+      ls = "eza --icons=auto";
       grep = "grep --color=auto";
-      ll = "eza -la --git --icons";
-      lt = "eza --tree --icons --level=2";
+      ll = "eza -la --git --icons=auto";
+      lt = "eza --tree --icons=auto --level=2";
       vim = "nvim";
       ":q" = "exit";
       cls = "clear";
