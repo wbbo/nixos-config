@@ -534,7 +534,9 @@ if [ "$INSTALL_ENGINE" = disko ]; then
   for f in /etc/ssh/ssh_host_ed25519_key \
            /etc/ssh/ssh_host_ed25519_key.pub \
            /etc/ssh/ssh_host_rsa_key \
-           /etc/ssh/ssh_host_rsa_key.pub; do
+           /etc/ssh/ssh_host_rsa_key.pub \
+           /etc/ssh/ssh_host_mldsa44_ed25519_key \
+           /etc/ssh/ssh_host_mldsa44_ed25519_key.pub; do
     if [ -f "$f" ]; then
       DISKO_INSTALL_ARGS+=(--extra-files "$f" "$f")
     fi
@@ -714,6 +716,8 @@ if [ -f /etc/ssh/ssh_host_ed25519_key ]; then
     || warn "host key 复制失败, 新系统将重新生成 (需重启后重新初始化 secrets)"
   # rsa key 一并固化 (若存在), 消除 sops-install-secrets 扫描 rsa 的噪音警告
   cp -a /etc/ssh/ssh_host_rsa_key* /mnt/etc/ssh/ 2>/dev/null || true
+  # mldsa44 key 一并固化 (若存在), 避免客户端 known_hosts 记录失效
+  cp -a /etc/ssh/ssh_host_mldsa44_ed25519_key* /mnt/etc/ssh/ 2>/dev/null || true
 else
   warn "Live CD 无 /etc/ssh/ssh_host_ed25519_key (重装/换盘应先恢复旧 key)"
   warn "安装期 sops 解密将失败; 重启后需按 README 初始化 secrets (host key 公钥 + 模板)"

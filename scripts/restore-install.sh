@@ -35,8 +35,8 @@ usage() {
   - 本脚本不生成新 host key，也不执行 sops updatekeys。
   - Live 下 build.sh 会自动转发：带 --p0 转到本脚本，否则转 install.sh；
     日常环境 build.sh 会直接拒绝 --p0 并给出本脚本用法。
-  - 与 install.sh 的固化范围一致：只恢复 ed25519 + rsa host key；
-    mldsa44 host key 保留在 P0，不参与安装。
+  - 与 install.sh 的固化范围一致：恢复 ed25519、rsa、mldsa44 host key
+    （存在即恢复）；三类 key 都影响客户端 known_hosts。
 EOF
 }
 
@@ -79,16 +79,19 @@ P0="$(readlink -f "$P0")"
 [ -f "$P0/host-ssh/ssh_host_ed25519_key.pub" ] || die "缺少 P0 ed25519 host key 公钥"
 [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] || die "仓库缺少 secrets/secrets.yaml"
 
-# 与 install.sh 的固化范围保持一致：只处理 ed25519 + rsa。
-# P0 中的 mldsa44 key 仍受 SHA256SUMS 保护，但不会写入 /etc/ssh 或目标系统。
+# 与 install.sh 的固化范围保持一致：恢复 ed25519、rsa、mldsa44（存在即恢复）。
+# 三类 host key 都会进入客户端 known_hosts，不能只恢复其中一部分。
 HOST_KEYS=("$P0/host-ssh/ssh_host_ed25519_key")
 HOST_PUBS=("$P0/host-ssh/ssh_host_ed25519_key.pub")
-if [ -f "$P0/host-ssh/ssh_host_rsa_key" ]; then
-  [ -f "$P0/host-ssh/ssh_host_rsa_key.pub" ] \
-    || die "P0 rsa host key 缺少公钥"
-  HOST_KEYS+=("$P0/host-ssh/ssh_host_rsa_key")
-  HOST_PUBS+=("$P0/host-ssh/ssh_host_rsa_key.pub")
-fi
+for _alg in rsa mldsa44_ed25519; do
+  _key="$P0/host-ssh/ssh_host_${_alg}_key"
+  _pub="$P0/host-ssh/ssh_host_${_alg}_key.pub"
+  [ -f "$_key" ] || continue
+  [ -f "$_pub" ] || die "P0 ${_alg} host key 缺少公钥"
+  HOST_KEYS+=("$_key")
+  HOST_PUBS+=("$_pub")
+done
+unset _alg _key _pub
 
 info "校验 P0: $P0"
 if ! (cd "$P0" && sha256sum -c SHA256SUMS); then
