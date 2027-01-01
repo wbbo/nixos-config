@@ -129,9 +129,14 @@ extract_host_keys() {
       backup_key=$2
       config=$3
       host_secrets=$4
-      export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i $backup_key"
       umask 077
+      # backup-key 是 OpenSSH 私钥: 先转 age key 再经 SOPS_AGE_KEY_FILE 提供
+      # (2027-01-02 实测口径, 与 doc/restore.md 一致)
+      ssh-to-age -private-key -i "$backup_key" < "$backup_key" > "$outdir/backup.agekey"
+      chmod 600 "$outdir/backup.agekey"
+      export SOPS_AGE_KEY_FILE="$outdir/backup.agekey"
       sops --config "$config" -d --extract "[\"host-ssh-ed25519\"]" "$host_secrets" > "$outdir/ssh_host_ed25519_key"
+      rm -f "$outdir/backup.agekey"
       # pub 不入 secrets (可推导): 私钥解密成功即自校验, .pub 现场推导
       chmod 600 "$outdir/ssh_host_ed25519_key"
       ssh-keygen -y -f "$outdir/ssh_host_ed25519_key" > "$outdir/ssh_host_ed25519_key.pub"

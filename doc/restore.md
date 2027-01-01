@@ -59,7 +59,8 @@ host key 的事实来源是仓库 `secrets/secrets.yaml`；备份私钥只负责
 ## 手动解密（脚本不可用时）
 
 backup-key 是 OpenSSH 私钥，先 `ssh-to-age` 转 age key 再经
-`SOPS_AGE_KEY_FILE` 提供（实测 sops 3.13.3：`SOPS_AGE_KEY_CMD` 不生效；
+`SOPS_AGE_KEY_FILE` 提供（实测口径：`SOPS_AGE_KEY_CMD` 在 `nix-shell --run` 嵌套调用中未
+生效、原因未定位，统一用转换 + `SOPS_AGE_KEY_FILE`；
 Live ISO 烘焙的 `/etc/ssh` 身份也可能不匹配 recipient#1，故固定走 backup-key
 通道）。缺工具先 `nix-shell -p sops ssh-to-age`。
 
