@@ -46,8 +46,8 @@ Notes:
   - Under a Live env, build.sh forwards here with --backup-key, else to
     install.sh; on an installed system build.sh refuses --backup-key and
     shows this usage.
-  - Bake-in scope matches install.sh: restores ed25519, rsa, mldsa44 host
-    keys (whichever exist); all three affect client known_hosts.
+  - Only the ed25519 host key is restored (secrets.yaml keeps just that
+    pair); sshd regenerates rsa/mldsa44 on first boot — fingerprints change.
 EOF
   else
     cat <<'EOF'
@@ -72,8 +72,8 @@ EOF
   - 本脚本不生成新 host key，也不执行 sops updatekeys。
   - Live 下 build.sh 会自动转发：带 --backup-key 转到本脚本，否则转 install.sh；
     日常环境 build.sh 会直接拒绝 --backup-key 并给出本脚本用法。
-  - 与 install.sh 的固化范围一致：恢复 ed25519、rsa、mldsa44 host key
-    （存在即恢复）；三类 key 都影响客户端 known_hosts。
+  - 仅恢复 ed25519 host key（secrets.yaml 只保留这一对）；rsa/mldsa44
+    由 sshd 首启自动重新生成，指纹会变。
 EOF
   fi
 }
@@ -113,9 +113,10 @@ BACKUP_KEY="$(readlink -f "$BACKUP_KEY")"
 [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] || die_t "仓库缺少 secrets/secrets.yaml" "repo lacks secrets/secrets.yaml"
 
 # host key 由仓库 secrets/secrets.yaml 恢复；备份私钥不保存明文 host key。
-# 三类 host key 都会进入客户端 known_hosts，不能只恢复其中一部分。
-HOST_KEY_FILES=(ssh_host_ed25519_key ssh_host_rsa_key ssh_host_mldsa44_ed25519_key)
-HOST_PUB_FILES=(ssh_host_ed25519_key.pub ssh_host_rsa_key.pub ssh_host_mldsa44_ed25519_key.pub)
+# 只保留 ed25519 (sops 解密主身份, secrets.yaml 仅存这一对)；rsa/mldsa44 由
+# 目标系统 sshd 首启自动生成, 指纹变化可接受 (2027-01-02 精简)。
+HOST_KEY_FILES=(ssh_host_ed25519_key)
+HOST_PUB_FILES=(ssh_host_ed25519_key.pub)
 
 extract_host_keys() {
   local outdir="$1"
@@ -131,10 +132,6 @@ extract_host_keys() {
       umask 077
       sops --config "$config" -d --extract "[\"host-ssh-ed25519\"]" "$host_secrets" > "$outdir/ssh_host_ed25519_key"
       sops --config "$config" -d --extract "[\"host-ssh-ed25519-pub\"]" "$host_secrets" > "$outdir/ssh_host_ed25519_key.pub"
-      sops --config "$config" -d --extract "[\"host-ssh-rsa\"]" "$host_secrets" > "$outdir/ssh_host_rsa_key"
-      sops --config "$config" -d --extract "[\"host-ssh-rsa-pub\"]" "$host_secrets" > "$outdir/ssh_host_rsa_key.pub"
-      sops --config "$config" -d --extract "[\"ssh-mldsa44-ed25519\"]" "$host_secrets" > "$outdir/ssh_host_mldsa44_ed25519_key"
-      sops --config "$config" -d --extract "[\"ssh-mldsa44-ed25519-pub\"]" "$host_secrets" > "$outdir/ssh_host_mldsa44_ed25519_key.pub"
     ' _ "$outdir" "$BACKUP_KEY" "$SCRIPT_DIR/.sops.yaml" "$SCRIPT_DIR/secrets/secrets.yaml"
   local f
   for f in "${HOST_KEY_FILES[@]}" "${HOST_PUB_FILES[@]}"; do

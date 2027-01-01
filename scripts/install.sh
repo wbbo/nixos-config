@@ -528,13 +528,10 @@ if [ "$INSTALL_ENGINE" = disko ]; then
     --mount-point /mnt
     --extra-files "$SCRIPT_DIR" "/persist/home/${MAIN_USER}/code/nixos-config"
   )
-  # host key 在 nixos-install activation 前复制到目标系统
+  # host key 在 nixos-install activation 前复制到目标系统；只固化 ed25519
+  # （rsa/mldsa44 由 sshd 首启自动生成, 2027-01-02 精简, 指纹变化可接受）
   for f in /etc/ssh/ssh_host_ed25519_key \
-           /etc/ssh/ssh_host_ed25519_key.pub \
-           /etc/ssh/ssh_host_rsa_key \
-           /etc/ssh/ssh_host_rsa_key.pub \
-           /etc/ssh/ssh_host_mldsa44_ed25519_key \
-           /etc/ssh/ssh_host_mldsa44_ed25519_key.pub; do
+           /etc/ssh/ssh_host_ed25519_key.pub; do
     if [ -f "$f" ]; then
       DISKO_INSTALL_ARGS+=(--extra-files "$f" "$f")
     fi
@@ -708,10 +705,7 @@ if [ -f /etc/ssh/ssh_host_ed25519_key ]; then
   mkdir -p /mnt/etc/ssh
   cp -a /etc/ssh/ssh_host_ed25519_key* /mnt/etc/ssh/ 2>/dev/null \
     || warn_t "host key 复制失败, 新系统将重新生成 (需重启后重新初始化 secrets)" "host key copy failed; new system regenerates (re-init secrets after reboot)"
-  # rsa key 一并固化 (若存在), 消除 sops-install-secrets 扫描 rsa 的噪音警告
-  cp -a /etc/ssh/ssh_host_rsa_key* /mnt/etc/ssh/ 2>/dev/null || true
-  # mldsa44 key 一并固化 (若存在), 避免客户端 known_hosts 记录失效
-  cp -a /etc/ssh/ssh_host_mldsa44_ed25519_key* /mnt/etc/ssh/ 2>/dev/null || true
+  # rsa/mldsa44 不固化: 目标系统由 sshd 首启自动生成 (2027-01-02 精简)
 else
   warn_t "Live CD 无 /etc/ssh/ssh_host_ed25519_key (重装/换盘应先恢复旧 key)" "Live CD lacks /etc/ssh/ssh_host_ed25519_key (reinstall/disk-swap should restore the old key first)"
   warn_t "安装期 sops 解密将失败; 重启后需按 README 初始化 secrets (host key 公钥 + 模板)" "install-time sops decrypt WILL fail; after reboot re-init secrets per README (host pubkey + template)"

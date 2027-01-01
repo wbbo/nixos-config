@@ -1,12 +1,12 @@
 # NixOS 恢复说明
 
-> 刷新：2027-01-01；secrets 使用 `s3-*` 密钥名。
+> 刷新：2027-01-02；secrets 使用 `s3-*` 密钥名；host key 精简为 ed25519 一对。
 
 ## 保留的材料
 
 | 材料 | 说明 |
 |---|---|
-| `secrets/secrets.yaml` | 业务 secret + 三对 host key；保留 host + backup 两个 recipient |
+| `secrets/secrets.yaml` | 业务 secret + ed25519 host key 一对；保留 host + backup 两个 recipient |
 | `mihomo/key.sh` | 本机私钥备份脚本（700，gitignore） |
 | `mihomo/backup-key` | 由 `key.sh` 生成，`restore-install.sh --backup-key` 使用（600，gitignore） |
 
@@ -33,7 +33,7 @@ sudo ./build.sh \
 
 脚本流程：
 
-1. 校验备份私钥可读，并用它解密 `secrets/secrets.yaml` 中的三对 host key。
+1. 校验备份私钥可读，并用它解密 `secrets/secrets.yaml` 中的 ed25519 host key（仅存的一对）。
 2. 确认当前是 Live ISO。
 3. 显示目标磁盘、profile 和将恢复的 host key。
 4. **要求输入 `RESTORE` 确认**；其他输入取消，不修改 `/etc/ssh`。
@@ -53,16 +53,15 @@ sudo bash scripts/restore-install.sh \
 
 ## host key 范围
 
-恢复全部标准 host key：
+恢复 ed25519 host key（secrets.yaml 精简后仅保留这一对）：
 
 ```text
 ssh_host_ed25519_key
 ssh_host_ed25519_key.pub
-ssh_host_rsa_key
-ssh_host_rsa_key.pub
-ssh_host_mldsa44_ed25519_key
-ssh_host_mldsa44_ed25519_key.pub
 ```
+
+rsa/mldsa44 不再入 secrets：由 sshd 首启自动生成，重装后指纹会变
+（2027-01-02 精简，已确认可接受）。
 
 host key 的事实来源是仓库 `secrets/secrets.yaml`；备份私钥只负责解密该文件。
 
@@ -74,10 +73,6 @@ export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i /path/to/mihomo/backup-key"
 tmp=$(mktemp -d)
 sops --config .sops.yaml -d --extract '["host-ssh-ed25519"]' secrets/secrets.yaml > "$tmp/ssh_host_ed25519_key"
 sops --config .sops.yaml -d --extract '["host-ssh-ed25519-pub"]' secrets/secrets.yaml > "$tmp/ssh_host_ed25519_key.pub"
-sops --config .sops.yaml -d --extract '["host-ssh-rsa"]' secrets/secrets.yaml > "$tmp/ssh_host_rsa_key"
-sops --config .sops.yaml -d --extract '["host-ssh-rsa-pub"]' secrets/secrets.yaml > "$tmp/ssh_host_rsa_key.pub"
-sops --config .sops.yaml -d --extract '["ssh-mldsa44-ed25519"]' secrets/secrets.yaml > "$tmp/ssh_host_mldsa44_ed25519_key"
-sops --config .sops.yaml -d --extract '["ssh-mldsa44-ed25519-pub"]' secrets/secrets.yaml > "$tmp/ssh_host_mldsa44_ed25519_key.pub"
 sudo install -d -m700 /etc/ssh
 sudo install -m600 "$tmp"/ssh_host_*_key /etc/ssh/
 sudo install -m644 "$tmp"/ssh_host_*_key.pub /etc/ssh/
