@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 从备份私钥恢复同身份并调用安装脚本。
 # 统一入口: ./build.sh --backup-key /path/to/backup-key -d /dev/nvme0n1 \
-#           [--desktop|--headless] (Live 环境下 build.sh 自动转入本脚本);
+#           [--desktop] (默认 headless; Live 环境下 build.sh 自动转入本脚本);
 # --check-only 只校验不修改, 可手动直接运行。
 set -euo pipefail
 
@@ -16,8 +16,9 @@ CHECK_ONLY=0
 
 usage() {
   cat <<'EOF'
-用法: ./build.sh --backup-key <文件> -d <设备> [--desktop|--headless]
-      (统一入口, Live 环境下 build.sh 自动转入本脚本)
+用法: ./build.sh --backup-key <文件> -d <设备> [--desktop]
+      (默认 headless, 只有 --desktop 需要明确指定; 统一入口, Live 环境下
+       build.sh 自动转入本脚本)
 手动调用: sudo ./scripts/restore-install.sh [选项]
 
 从备份私钥恢复 host key，使用仓库中的 local.nix，然后通过 build.sh 调用安装流程。
@@ -25,8 +26,7 @@ usage() {
 选项:
   --backup-key <文件> 备份私钥（默认 <仓库>/mihomo/backup-key）
   -d, --disk <设备>  目标磁盘（安装时必需）
-  --desktop          安装桌面配置
-  --headless         安装/保持无桌面配置（默认）
+  --desktop          安装桌面配置（默认 headless, 只有 --desktop 需要明确指定）
   --check-only       只校验备份私钥和仓库，不修改 /etc/ssh、不安装
   -h, --help         显示帮助
 

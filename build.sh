@@ -26,8 +26,7 @@ help() {
   # 已装系统日常重建 (额外参数原样透传 nixos-rebuild)
   ${0##*/} [nixos-rebuild 额外参数...]
 
-  安装/切换 profile:
-  ${0##*/} --headless       保持无桌面
+  安装/切换 profile (默认 headless, 只有 --desktop 需要明确指定):
   ${0##*/} --desktop        安装/切换到桌面
 
 环境感知:
@@ -38,8 +37,7 @@ help() {
   -d, --disk <设备>       目标磁盘设备 (仅 Live 安装模式, 必需)
   --backup-key <文件>      备份私钥 (仅 Live 安装模式生效, 转入 restore-install.sh
                            同身份恢复安装; 日常环境直接报错指路)
-  --desktop                安装/切换到桌面配置
-  --headless               保持/切换到无桌面配置
+  --desktop                安装/切换到桌面配置 (默认 headless, 省略即 headless)
   -h, --help               显示本帮助
 
 说明: 全盘确认默认要求完整输入设备路径或 YES;
@@ -77,7 +75,7 @@ for _arg in "$@"; do
 done
 if [ "$HAS_BACKUP_KEY" = 1 ] && ! is_live; then
   die "--backup-key 仅在 Live ISO 安装时生效。同身份重装请在 Live 环境运行:
-  ${0##*/} --backup-key <文件> -d <磁盘> [--desktop|--headless]
+  ${0##*/} --backup-key <文件> -d <磁盘> [--desktop]
 已装系统校验备份可用: bash scripts/restore-install.sh --backup-key <文件> --check-only"
 fi
 
@@ -105,21 +103,19 @@ if [ ! -f "$LOCAL_NIX" ]; then
   die "缺少 $LOCAL_NIX：可从 hosts/default/local.nix.example 复制并修改，或从备份恢复；拒绝使用默认 mainUser，以免删除现有用户"
 fi
 
-# ---- 已装系统: 读取安装 profile, 解析 build 参数 ----
-PROFILE_FILE="$SCRIPT_DIR/.install-profile"
-INSTALL_PROFILE="$(cat "$PROFILE_FILE" 2>/dev/null || echo desktop)"
+# ---- 已装系统: 解析 build 参数 (profile 无状态: 默认 headless, 只有 --desktop 需明确指定) ----
+INSTALL_PROFILE=headless
 REBUILD_ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --desktop) INSTALL_PROFILE=desktop ;;
-    --headless) INSTALL_PROFILE=headless ;;
+    --headless) INSTALL_PROFILE=headless ;;   # 兼容保留: 等价于默认 headless
     *) REBUILD_ARGS+=("$arg") ;;
   esac
 done
 case "$INSTALL_PROFILE" in
   desktop) CONFIG_NAME="$(host_name)" ;;
   headless) CONFIG_NAME="$(host_name)-headless" ;;
-  *) die "无效 profile: $INSTALL_PROFILE (须为 desktop/headless)" ;;
 esac
 info "构建 profile: $INSTALL_PROFILE (flake path:${SCRIPT_DIR}#${CONFIG_NAME})"
 
@@ -308,15 +304,3 @@ CONFIG_NAME="$HOST_NAME"
 # 用 path: 引用而不是 Git 树，确保未跟踪但本机保留的 hostName/mainUser
 # （hosts/default/local.nix）也参与求值；本地文件不会进入 Git。
 sudo nixos-rebuild switch --flake "path:${SCRIPT_DIR}#${CONFIG_NAME}" "${REBUILD_ARGS[@]}"
-
-# 只有切换成功才更新 profile; 失败保留原 profile。
-# build.sh 可能以 sudo 运行; 文件属主交还仓库, 避免普通用户下一次无法写入。
-if ! printf '%s\n' "$INSTALL_PROFILE" > "$PROFILE_FILE" 2>/dev/null; then
-  printf '%s\n' "$INSTALL_PROFILE" | sudo tee "$PROFILE_FILE" >/dev/null
-fi
-if [ "$(id -u)" = 0 ]; then
-  PROFILE_OWNER="$(stat -c %u:%g "$SCRIPT_DIR" 2>/dev/null || true)"
-  [ -n "$PROFILE_OWNER" ] && chown "$PROFILE_OWNER" "$PROFILE_FILE" 2>/dev/null || true
-elif [ "$(stat -c %u:%g "$PROFILE_FILE" 2>/dev/null || true)" != "$(id -u):$(id -g)" ]; then
-  sudo chown "$(id -u):$(id -g)" "$PROFILE_FILE" 2>/dev/null || true
-fi

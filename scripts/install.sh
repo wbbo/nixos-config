@@ -513,18 +513,6 @@ if [ "$INSTALL_ENGINE" = disko ]; then
   # 释放残留挂载, 避免 disko-install 的 /mnt 被占用
   umount -R /mnt 2>/dev/null || true
 
-  # disko-install 通过 --extra-files 复制整个仓库, 先写入 profile 标记,
-  # 目标仓库的 build.sh 才能默认保持 headless。
-  PROFILE_FILE="$SCRIPT_DIR/.install-profile"
-  PROFILE_BACKUP=""
-  if [ -e "$PROFILE_FILE" ]; then
-    PROFILE_BACKUP="$(mktemp)"
-    cp -p "$PROFILE_FILE" "$PROFILE_BACKUP"
-  fi
-  printf '%s\n' "$INSTALL_PROFILE" > "$PROFILE_FILE"
-  PROFILE_OWNER="$(stat -c %u:%g "$SCRIPT_DIR" 2>/dev/null || true)"
-  [ -n "$PROFILE_OWNER" ] && chown "$PROFILE_OWNER" "$PROFILE_FILE" 2>/dev/null || true
-
   DISKO_INSTALL_ARGS=(
     --mode format
     --flake "path:${SCRIPT_DIR}#${CONFIG_NAME}"
@@ -549,13 +537,9 @@ if [ "$INSTALL_ENGINE" = disko ]; then
 
   if ! nix --extra-experimental-features "nix-command flakes" \
       run "$SCRIPT_DIR#disko-install" -- "${DISKO_INSTALL_ARGS[@]}"; then
-    if [ -n "$PROFILE_BACKUP" ]; then cp -p "$PROFILE_BACKUP" "$PROFILE_FILE"; else rm -f "$PROFILE_FILE"; fi
-    [ -n "$PROFILE_BACKUP" ] && rm -f "$PROFILE_BACKUP"
     restore_adapt
     die "disko-install 失败; 未完成安装, 请检查上方错误"
   fi
-  if [ -n "$PROFILE_BACKUP" ]; then cp -p "$PROFILE_BACKUP" "$PROFILE_FILE"; else rm -f "$PROFILE_FILE"; fi
-  [ -n "$PROFILE_BACKUP" ] && rm -f "$PROFILE_BACKUP"
 
   # disko-install 不注入当前 swapfile 的 resume_offset; 首启后 build.sh 自动修正
   warn "disko-install 不精确注入 resume_offset; 首次启动后执行 ./build.sh 修正休眠偏移"
@@ -896,11 +880,6 @@ else
     warn "未能确定 ${MAIN_USER} 的 uid, 仓库复制在 $DEST (属主 root, 首启后手动 chown)"
   fi
 fi
-
-# 目标仓库的默认 profile: 首启后 build.sh 读取此文件
-printf '%s\n' "$INSTALL_PROFILE" > "$DEST/.install-profile"
-DEST_OWNER="$(stat -c %u:%g "$DEST" 2>/dev/null || true)"
-[ -n "$DEST_OWNER" ] && chown "$DEST_OWNER" "$DEST/.install-profile" 2>/dev/null || true
 
 # 安装完成, 还原适配产生的配置改动 (系统已固化, 仓库保持分发模板语义)
 restore_adapt

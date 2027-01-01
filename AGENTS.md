@@ -29,8 +29,8 @@
 ## Development Commands
 
 ```bash
-./build.sh                              # 日常改配置用这个：先做 swap/resume 适配（构建后由 trap 还原），再 nixos-rebuild switch
-./build.sh -d /dev/sda [--desktop|--headless]  # Live ISO 全新安装（唯一安装入口；默认 headless, 清空目标盘；已装系统传参给 nixos-rebuild）
+./build.sh                              # 日常改配置用这个（默认 headless, 桌面加 --desktop）：先做 swap/resume 适配（构建后由 trap 还原），再 nixos-rebuild switch
+./build.sh -d /dev/sda [--desktop]      # Live ISO 全新安装（唯一安装入口；默认 headless, 只有 --desktop 需要明确指定, 清空目标盘；已装系统传参给 nixos-rebuild）
 ./build.sh -d /dev/sda --backup-key <文件> [--desktop]  # Live ISO 同身份恢复安装（继承旧 host key/local.nix，转 restore-install.sh）
 nixos-rebuild build --flake .#nixos     # 只构建不切换，用于验证
 nix flake update [input]                # 更新全部或单个 flake input

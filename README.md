@@ -67,9 +67,8 @@ cp secrets/secrets.template.yaml secrets/secrets.yaml
 ## 日常维护
 
 ```bash
-./build.sh                 # 重建/切换（沿用 .install-profile）
-./build.sh --desktop       # 切桌面
-./build.sh --headless      # 切回 headless
+./build.sh                 # 重建/切换（默认 headless）
+./build.sh --desktop       # 切到桌面
 ```
 
 `build.sh` 使用 `path:` 引用仓库，会纳入未跟踪的 `local.nix`；裸 `nixos-rebuild --flake .#nixos` 会忽略它。
