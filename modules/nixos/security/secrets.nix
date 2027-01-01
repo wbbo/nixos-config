@@ -4,7 +4,7 @@
 {
   sops = {
     # 默认 secrets 文件 (相对于 flake root)
-    defaultSopsFile = ../../secrets/secrets.yaml;
+    defaultSopsFile = ../../../secrets/secrets.yaml;
 
     # 方案 B: 用 SSH 主机密钥替代 age 密钥对
     # sops-install-secrets 自动从 host key 派生 age 密钥解密,

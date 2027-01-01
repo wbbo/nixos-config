@@ -31,7 +31,7 @@
   nixpkgs.overlays = [
     (final: prev: {
       spice-gtk = prev.spice-gtk.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ../../patches/spice-gtk-wayland-mouse.patch ];
+        patches = (old.patches or [ ]) ++ [ ../../../patches/spice-gtk-wayland-mouse.patch ];
       });
     })
   ];
