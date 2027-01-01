@@ -15,6 +15,11 @@
   hostName = "nixos";
   mainUser = lib.mkForce "user";
 
+  # git 提交身份（非机密信息不入 secrets，激活钩子生成 ~/.config/git/identity）。
+  # email 建议 GitHub noreply 地址：Settings → Emails 里选 12345678+user@users.noreply.github.com。
+  gitUserName = "Your Name";
+  gitUserEmail = "12345678+user@users.noreply.github.com";
+
   # mihomo WebUI 面板: metacubexd / yacd / zashboard
   mihomo-ui = "metacubexd";
 

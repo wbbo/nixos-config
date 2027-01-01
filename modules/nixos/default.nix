@@ -5,6 +5,7 @@
     # 基础系统: 所有 profile 共用
     ./features.nix
     ./main-user.nix
+    ./git-identity.nix
     ./bootloader.nix
     ./boot.nix
     ./nix.nix

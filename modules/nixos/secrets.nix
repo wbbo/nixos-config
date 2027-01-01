@@ -26,19 +26,9 @@
         mode = "0400";
       };
 
-      ### git 提交身份 (user.name / user.email)
-      # git.nix 激活钩子读取并生成 ~/.config/git/identity (programs.git.includes
-      # 引用)。分发模板不含个人身份 —— 接收者在 secrets.yaml 填自己的。
-      git-user-name = {
-        owner = config.mainUser;
-        mode = "0400";
-      };
-      git-user-email = {
-        owner = config.mainUser;
-        mode = "0400";
-      };
-
-      ### SSH 用户密钥 (id_ed25519 私钥 + 公钥)
+      ### SSH 用户密钥 (id_ed25519 私钥)
+      # git 提交身份已于 2027-01-02 迁出: 非机密信息, 改由 hosts/*/local.nix 的
+      # gitUserName/gitUserEmail options 提供 (modules/nixos/git-identity.nix)。
       # ssh.nix 激活钩子再生 ~/.ssh/id_ed25519{,.pub}: 重装/换机一份 secrets
       # 恢复全部身份。私钥 YAML 块标量多行存储 (同 mihomo-subscription-url 先例)。
       # 同一 defaultSopsFile 还包含 host key 恢复字段（host-ssh-ed25519），

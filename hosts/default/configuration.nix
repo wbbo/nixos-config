@@ -34,10 +34,12 @@
   home-manager = {
     useGlobalPkgs = true;
     useUserPackages = true;
-    # mainUser/desktop 通过 extraSpecialArgs 传给 Home Manager 模块
+    # mainUser/desktop/git 身份通过 extraSpecialArgs 传给 Home Manager 模块
     extraSpecialArgs = {
       inherit (inputs) noctalia;
       mainUser = config.mainUser;
+      gitUserName = config.gitUserName;
+      gitUserEmail = config.gitUserEmail;
       inherit desktop;
     };
     users.${config.mainUser} = import ../../modules/home;
