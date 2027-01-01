@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$SCRIPT_DIR"
 source "$SCRIPT_DIR/scripts/common.sh"
 
-P0="${P0:-/root/nixos-p0-backup}"
+P0="${P0:-$SCRIPT_DIR/mihomo/nixos-p0-backup}"
 DISK=""
 INSTALL_PROFILE="headless"
 CHECK_ONLY=0
@@ -21,7 +21,7 @@ usage() {
 从 P0 备份恢复 host key 和 local.nix，然后通过 build.sh 调用安装流程。
 
 选项:
-  --p0 <目录>        P0 备份目录（默认 /root/nixos-p0-backup）
+  --p0 <目录>        P0 备份目录（默认 <仓库>/mihomo/nixos-p0-backup）
   -d, --disk <设备>  目标磁盘（安装时必需）
   --desktop          安装桌面配置
   --headless         安装/保持无桌面配置（默认）

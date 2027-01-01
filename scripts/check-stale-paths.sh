@@ -2,7 +2,7 @@
 # 检查仓库和已解包的 P0 目录中是否残留旧 backup key 路径。
 # 用法:
 #   scripts/check-stale-paths.sh
-#   sudo scripts/check-stale-paths.sh --p0-dir /root/nixos-p0-backup
+#   sudo scripts/check-stale-paths.sh --p0-dir /home/wbb/code/nixos-config/mihomo/nixos-p0-backup
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

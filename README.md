@@ -99,22 +99,16 @@ sudo nixos-rebuild switch --rollback
 | 数据 | 用途 |
 |---|---|
 | `ssh_host_ed25519_key` | sops 解密身份 |
-| `sops-backup_ed25519` | 第二解密路径（`/root/nixos-p0-backup/sops/sops-backup_ed25519`） |
+| `sops-backup_ed25519` | 第二解密路径（`/home/wbb/code/nixos-config/mihomo/nixos-p0-backup/sops/sops-backup_ed25519`） |
 | 签名 key/口令 | P0 归档签名，不是安装必需 |
 
-本机 P0：
+本机 P0（`mihomo/` 被 `.gitignore` 忽略，`git clone` 不会带回）：
 
 ```text
-/root/nixos-p0-backup/
+/home/wbb/code/nixos-config/mihomo/nixos-p0-backup/
 ```
 
-4.29 第二位置：
-
-```text
-wbb@10.65.4.29:/home/wbb/offline-backup/
-```
-
-该目录与 4.29 主归档在同一主机，**不是异地备份**；应再复制到外部加密介质。host key 和 backup key 都丢失时无法解密现有 secrets，只能重建。
+当前只有本机一份；应复制到外部加密介质。host key 和 backup key 都丢失时无法解密现有 secrets，只能重建。
 
 ## 旧 P0 路径检查
 
@@ -127,7 +121,7 @@ wbb@10.65.4.29:/home/wbb/offline-backup/
 扫描 P0 目录：
 
 ```bash
-sudo ./scripts/check-stale-paths.sh --p0-dir /root/nixos-p0-backup
+sudo ./scripts/check-stale-paths.sh --p0-dir /home/wbb/code/nixos-config/mihomo/nixos-p0-backup
 ```
 
 负向测试：临时写入旧路径，确认脚本返回 `STALE_COUNT=1` 和 `RC=1`：
