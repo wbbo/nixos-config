@@ -67,10 +67,19 @@ host key 的事实来源是仓库 `secrets/secrets.yaml`；备份私钥只负责
 
 ## 手动解密（脚本不可用时）
 
+backup-key 是 OpenSSH 私钥，sops 不能直接使用：先用 `ssh-to-age` 转成 age
+key，再经 `SOPS_AGE_KEY_FILE` 提供身份。实测（sops 3.13.3）两点：①
+`SOPS_AGE_KEY_CMD` 环境变量方式不可靠（未生效，原因未定位）；② Live ISO
+自带的 `/etc/ssh` 身份不一定匹配 recipient#1（烘焙身份可能不同），因此固定走
+backup-key（recipient#2）这条通道。环境里没有 sops/ssh-to-age 时先
+`nix-shell -p sops ssh-to-age` 进入再执行。
+
 ```bash
 cd /path/to/nixos-config
-export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i /path/to/mihomo/backup-key"
 tmp=$(mktemp -d)
+ssh-to-age -private-key -i mihomo/backup-key < mihomo/backup-key > "$tmp/agekey"
+chmod 600 "$tmp/agekey"
+export SOPS_AGE_KEY_FILE="$tmp/agekey"
 sops --config .sops.yaml -d --extract '["host-ssh-ed25519"]' secrets/secrets.yaml > "$tmp/ssh_host_ed25519_key"
 chmod 600 "$tmp/ssh_host_ed25519_key"
 ssh-keygen -y -f "$tmp/ssh_host_ed25519_key" > "$tmp/ssh_host_ed25519_key.pub"
