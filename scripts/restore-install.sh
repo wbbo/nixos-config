@@ -113,16 +113,17 @@ BACKUP_KEY="$(readlink -f "$BACKUP_KEY")"
 [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] || die_t "仓库缺少 secrets/secrets.yaml" "repo lacks secrets/secrets.yaml"
 
 # host key 由仓库 secrets/secrets.yaml 恢复；备份私钥不保存明文 host key。
-# 只保留 ed25519 (sops 解密主身份, secrets.yaml 仅存这一对)；rsa/mldsa44 由
+# secrets.yaml 只存 ed25519 私钥 (pub 可推导, 不入 secrets)；rsa/mldsa44 由
 # 目标系统 sshd 首启自动生成, 指纹变化可接受 (2027-01-02 精简)。
 HOST_KEY_FILES=(ssh_host_ed25519_key)
+# pub 现场由私钥推导, 非解密产物
 HOST_PUB_FILES=(ssh_host_ed25519_key.pub)
 
 extract_host_keys() {
   local outdir="$1"
   install -d -m700 "$outdir"
   nix --extra-experimental-features 'nix-command flakes' \
-    shell nixpkgs#sops nixpkgs#ssh-to-age --command bash -c '
+    shell nixpkgs#sops nixpkgs#ssh-to-age nixpkgs#openssh --command bash -c '
       set -euo pipefail
       outdir=$1
       backup_key=$2
@@ -131,7 +132,9 @@ extract_host_keys() {
       export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i $backup_key"
       umask 077
       sops --config "$config" -d --extract "[\"host-ssh-ed25519\"]" "$host_secrets" > "$outdir/ssh_host_ed25519_key"
-      sops --config "$config" -d --extract "[\"host-ssh-ed25519-pub\"]" "$host_secrets" > "$outdir/ssh_host_ed25519_key.pub"
+      # pub 不入 secrets (可推导): 私钥解密成功即自校验, .pub 现场推导
+      chmod 600 "$outdir/ssh_host_ed25519_key"
+      ssh-keygen -y -f "$outdir/ssh_host_ed25519_key" > "$outdir/ssh_host_ed25519_key.pub"
     ' _ "$outdir" "$BACKUP_KEY" "$SCRIPT_DIR/.sops.yaml" "$SCRIPT_DIR/secrets/secrets.yaml"
   local f
   for f in "${HOST_KEY_FILES[@]}" "${HOST_PUB_FILES[@]}"; do

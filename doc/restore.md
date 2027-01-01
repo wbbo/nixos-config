@@ -6,11 +6,11 @@
 
 | 材料 | 说明 |
 |---|---|
-| `secrets/secrets.yaml` | 业务 secret + ed25519 host key 一对；保留 host + backup 两个 recipient |
+| `secrets/secrets.yaml` | 业务 secret + ed25519 host 私钥（pub 由私钥推导，不入 secrets）；保留 host + backup 两个 recipient |
 | `mihomo/key.sh` | 本机私钥备份脚本（700，gitignore） |
 | `mihomo/backup-key` | 由 `key.sh` 生成，`restore-install.sh --backup-key` 使用（600，gitignore） |
 
-`key.sh` 还会恢复 host/user 私钥到 `/etc/ssh` 和 `~/.ssh`；只在灾备时运行。
+`key.sh` 内嵌固定备份私钥，可重复执行，只生成 `mihomo/backup-key`。
 
 ## 一键重装（继承旧身份）
 
@@ -33,7 +33,7 @@ sudo ./build.sh \
 
 脚本流程：
 
-1. 校验备份私钥可读，并用它解密 `secrets/secrets.yaml` 中的 ed25519 host key（仅存的一对）。
+1. 校验备份私钥可读，解密 `secrets/secrets.yaml` 中的 ed25519 host 私钥（唯一 host 条目），并推导出配套 `.pub`。
 2. 确认当前是 Live ISO。
 3. 显示目标磁盘、profile 和将恢复的 host key。
 4. **要求输入 `RESTORE` 确认**；其他输入取消，不修改 `/etc/ssh`。
@@ -53,11 +53,11 @@ sudo bash scripts/restore-install.sh \
 
 ## host key 范围
 
-恢复 ed25519 host key（secrets.yaml 精简后仅保留这一对）：
+恢复 ed25519 host 私钥（secrets.yaml 仅存私钥一条；`.pub` 由私钥推导）：
 
 ```text
-ssh_host_ed25519_key
-ssh_host_ed25519_key.pub
+ssh_host_ed25519_key        # 解密自 secrets.yaml
+ssh_host_ed25519_key.pub    # ssh-keygen -y 现场推导
 ```
 
 rsa/mldsa44 不再入 secrets：由 sshd 首启自动生成，重装后指纹会变
@@ -72,7 +72,8 @@ cd /path/to/nixos-config
 export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i /path/to/mihomo/backup-key"
 tmp=$(mktemp -d)
 sops --config .sops.yaml -d --extract '["host-ssh-ed25519"]' secrets/secrets.yaml > "$tmp/ssh_host_ed25519_key"
-sops --config .sops.yaml -d --extract '["host-ssh-ed25519-pub"]' secrets/secrets.yaml > "$tmp/ssh_host_ed25519_key.pub"
+chmod 600 "$tmp/ssh_host_ed25519_key"
+ssh-keygen -y -f "$tmp/ssh_host_ed25519_key" > "$tmp/ssh_host_ed25519_key.pub"
 sudo install -d -m700 /etc/ssh
 sudo install -m600 "$tmp"/ssh_host_*_key /etc/ssh/
 sudo install -m644 "$tmp"/ssh_host_*_key.pub /etc/ssh/
