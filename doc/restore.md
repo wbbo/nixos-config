@@ -59,8 +59,11 @@ host key 的事实来源是仓库 `secrets/secrets.yaml`；备份私钥只负责
 ## 手动解密（脚本不可用时）
 
 backup-key 是 OpenSSH 私钥，先 `ssh-to-age` 转 age key 再经
-`SOPS_AGE_KEY_FILE` 提供（实测口径：`SOPS_AGE_KEY_CMD` 在 `nix-shell --run` 嵌套调用中未
-生效、原因未定位，统一用转换 + `SOPS_AGE_KEY_FILE`；
+`SOPS_AGE_KEY_FILE` 提供（实测：`SOPS_AGE_KEY_CMD` 同样可用——sops 会执行该命令并消费
+其输出，`nix-shell --run` 嵌套场景也已实测；此前记为「不生效、原因未定位」系误诊——
+当时用 Live ISO 烘焙的 host key 解密，被 sops 以 identity mismatch 拒绝，而其错误文案
+"Did not find keys in locations" 列表不列 CMD 来源，看起来像 CMD 未被消费。统一用
+转换 + `SOPS_AGE_KEY_FILE` 只是工程偏好：少一层引号转义、密钥可先落盘 chmod 600 校验）；
 Live ISO 烘焙的 `/etc/ssh` 身份也可能不匹配 recipient#1，故固定走 backup-key
 通道）。缺工具先 `nix-shell -p sops ssh-to-age`。
 
