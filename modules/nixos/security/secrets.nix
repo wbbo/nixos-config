@@ -47,14 +47,6 @@
         neededForUsers = true;
       };
 
-      ### mihomo 控制 API secret
-      # 与登录密码解耦: 只用于 mihomo external-controller 的 Bearer 认证。
-      # 非 neededForUsers: sops 解密到 /run/secrets/, 主用户可读取用于 WebUI 登录;
-      # mihomo activation (root) 和 provider-check (root) 可读取。
-      mihomo-api-secret = {
-        owner = config.mainUser;
-        mode = "0400";
-      };
       ### Magpie S3 同步凭据（Cloudflare R2）
       # 服务运行于 mainUser，在 magpie-install 末尾读取并执行 s3 on。
       s3-access-key-id = {

@@ -113,8 +113,8 @@ in {
       done
 
       # secret 缺失时用占位(分发模板可构建), 正式机由 sops 提供
-      # mihomo 控制 API 使用独立 secret, 不再复用主用户登录密码
-      API_SECRET="$(cat ${config.sops.secrets.mihomo-api-secret.path} 2>/dev/null || echo 'changeme')"
+      # API secret 直接复用登录密码 (2027-01-02: mihomo-api-secret 字段已移除)
+      API_SECRET="$(cat ${config.sops.secrets.main-user-password.path} 2>/dev/null || echo 'changeme')"
       # 订阅 URL 列表: secret 值为 YAML 块标量字符串, 每行一条 URL (sops-nix 仅支持字符串 secret)
       # secret 缺失 (分发模板) → 空数组, 由下方占位兜底; sub("\\r$") 兼容 CRLF 行尾
       SUB_JSON="$(cat /run/secrets/mihomo-subscription-url 2>/dev/null \
@@ -272,7 +272,7 @@ in {
       path = with pkgs; [ coreutils curl jq ];
       script = ''
         set -u
-        secret_file=${config.sops.secrets.mihomo-api-secret.path}
+        secret_file=${config.sops.secrets.main-user-password.path}
         [ -r "$secret_file" ] || exit 0
         secret=$(cat "$secret_file")
         i=0

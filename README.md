@@ -53,7 +53,7 @@ SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i <backup-key>" \
 cp secrets/secrets.template.yaml secrets/secrets.yaml
 ```
 
-然后填写 `main-user-password`、`mihomo-api-secret`、`github-username`、`github-token` 等字段并 sops 加密。
+然后填写 `main-user-password`、`github-username`、`github-token` 等字段并 sops 加密。
 
 安装：
 
