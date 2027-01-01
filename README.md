@@ -22,7 +22,7 @@ sudo ./build.sh \
   --desktop
 ```
 
-`build.sh` 在 Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`（统一入口为 `build.sh`，底层脚本仅供调试直接调用）：用备份私钥解密 `secrets/secrets.yaml`、恢复 host key，并使用仓库中的 `local.nix`，再经 `install.sh` 安装；覆盖前要求输入 `RESTORE`，失败会回滚。它不生成新 host key，也不改 `.sops.yaml`。默认 headless；只校验可加 `--check-only`。
+Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`：解密 secrets.yaml、恢复 host key，用仓库 `local.nix` 经 `install.sh` 安装；覆盖前要求输入 `RESTORE`，失败回滚；不生成新 host key、不改 `.sops.yaml`。默认 headless，`--check-only` 只校验（底层脚本仅供调试）。
 
 ### 全新安装/新 host key
 
@@ -35,25 +35,19 @@ $EDITOR hosts/default/local.nix
 
 修改 `hostName`、`mainUser`。`local.nix` 不入库；不要复制旧机器的 `hardware-configuration.nix`。
 
-若仓库已有其他机器的 secrets，先生成新 host key，把 age 公钥追加到 `.sops.yaml`，再用 backup key 重加密：
+若仓库已有其他机器的 secrets：生成新 host key，新 age 公钥追加进 `.sops.yaml` 后用 backup key 重加密（backup 私钥先 `ssh-to-age` 转 age key 再 `SOPS_AGE_KEY_FILE` 提供，详见 [doc/restore.md](doc/restore.md) 手动解密段）：
 
 ```bash
 sudo ssh-keygen -A
 NEW_AGE=$(nix --extra-experimental-features 'nix-command flakes' \
   shell nixpkgs#ssh-to-age -c ssh-to-age -i /etc/ssh/ssh_host_ed25519_key.pub)
 
-SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i <backup-key>" \
-  nix --extra-experimental-features 'nix-command flakes' \
-  shell nixpkgs#sops nixpkgs#ssh-to-age -c sops updatekeys secrets/secrets.yaml
+T=$(mktemp -d) && nix --extra-experimental-features 'nix-command flakes' \
+  shell nixpkgs#sops nixpkgs#ssh-to-age -c sh -c "ssh-to-age -private-key -i <backup-key> \
+  > $T/k && chmod 600 $T/k && SOPS_AGE_KEY_FILE=$T/k sops updatekeys secrets/secrets.yaml"
 ```
 
-必须保留 `.sops.yaml` 中原有 backup recipient。旧 host key 和 backup key 都没有时，只能重建 secrets：
-
-```bash
-cp secrets/secrets.template.yaml secrets/secrets.yaml
-```
-
-然后填写 `main-user-password`、`github-username`、`github-token` 等字段并 sops 加密。
+必须保留 `.sops.yaml` 原有 backup recipient。两者都丢失时只能重建：`cp secrets/secrets.template.yaml secrets/secrets.yaml`，然后填写 `main-user-password`、`github-username`、`github-token` 等字段并 sops 加密。
 
 安装：
 
@@ -78,7 +72,7 @@ cp secrets/secrets.template.yaml secrets/secrets.yaml
 ```bash
 sudo nix --extra-experimental-features 'nix-command flakes' \
   shell nixpkgs#sops nixpkgs#ssh-to-age nixpkgs#vim -c \
-  sh -c 'export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key"; EDITOR=vim sops secrets/secrets.yaml'
+  sh -c 'K=$(mktemp -d)/k; ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key < /etc/ssh/ssh_host_ed25519_key > $K && chmod 600 $K && SOPS_AGE_KEY_FILE=$K EDITOR=vim sops secrets/secrets.yaml'
 ```
 
 修改后 `./build.sh`。Docker 使用 `sudo docker ...`。
@@ -97,7 +91,7 @@ sudo nixos-rebuild switch --rollback
 
 | 数据 | 用途 |
 |---|---|
-| `secrets/secrets.yaml` | 业务 secret + 三对 host key；host + backup recipients |
+| `secrets/secrets.yaml` | 业务 secret + ed25519 host key；host + backup recipients |
 | `mihomo/key.sh` | 本机私钥备份脚本（700，gitignore） |
 | `mihomo/backup-key` | 由 `key.sh` 生成，供 `restore-install.sh --backup-key` 使用 |
 
@@ -116,9 +110,7 @@ sudo nixos-rebuild switch --rollback
 
 swapfile 由 `build.sh` 按内存适配；`hibernate-now` 会在 swap 小于内存时拒绝休眠。
 
-- secrets 是 sops 密文，可提交；host key 已并入 `secrets/secrets.yaml`，backup key 不可提交。
-- `local.nix` 不入库，备份目录也不包含；重装前从本机备份或示例放入仓库。
-- 签名私钥/SSH 私钥只能放在受控位置；解密口令不放入归档或备份目录。
+- secrets 密文可提交（backup key 除外）；`local.nix`、签名/SSH 私钥不入库不进备份，解密口令不进归档。
 - 仅支持 `x86_64-linux`；ARM 需要新增 flake output 和硬件配置。
 
 ## 许可
