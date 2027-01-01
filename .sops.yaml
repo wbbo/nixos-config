@@ -27,6 +27,11 @@
 #   - 追加/删除 recipient 后必须 sops updatekeys 重新加密 (见上方流程)
 
 creation_rules:
+  - path_regex: secrets/host-ssh\.yaml$
+    # host key 恢复包只允许离线备份 key 解密：
+    # 不能用 host key 自身解密自身，主 secrets.yaml 仍保留 host + backup 两个 recipient。
+    age: >-
+      age1catgumrj5h753wh82hauhdt2mem3x3gl03etkjyl0rrlnxnme3vq7g0m42
   - path_regex: secrets/secrets\.yaml$
     # recipient 1: 当前 host key age (8f137f8551969f25)
     # recipient 2: 离线备份 SSH key age (dee9ec2b0c6bef3b)

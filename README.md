@@ -149,7 +149,7 @@ CI 和 `restore-install.sh --check-only` 已自动执行该检查。
 
 swapfile 由 `build.sh` 按内存适配；`hibernate-now` 会在 swap 小于内存时拒绝休眠。
 
-- secrets 是 sops 密文，可提交；host key、backup key 不可提交。
+- secrets 是 sops 密文，可提交；host key 只以 `secrets/host-ssh.yaml` 的 backup-only 密文提交，backup key 不可提交。
 - `local.nix` 不入库，需随 P0 保存。
 - 签名私钥/SSH 私钥只能放在受控位置；解密口令不放入归档或备份目录。
 - 仅支持 `x86_64-linux`；ARM 需要新增 flake output 和硬件配置。

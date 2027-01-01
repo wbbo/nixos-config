@@ -31,7 +31,8 @@ usage() {
 
 说明:
   - 只在 Live ISO 下执行实际恢复；--check-only 可随时运行。
-  - P0 必须包含 host-ssh/、local/local.nix 和 SHA256SUMS。
+  - P0 必须包含 local/local.nix、sops/备份私钥和 SHA256SUMS。
+  - host key 从仓库 secrets/host-ssh.yaml 解密；该文件仅用备份 key 加密。
   - 本脚本不生成新 host key，也不执行 sops updatekeys。
   - Live 下 build.sh 会自动转发：带 --p0 转到本脚本，否则转 install.sh；
     日常环境 build.sh 会直接拒绝 --p0 并给出本脚本用法。
@@ -75,23 +76,40 @@ P0="$(readlink -f "$P0")"
 [ -d "$P0" ] || die "P0 目录不存在: $P0"
 [ -f "$P0/SHA256SUMS" ] || die "缺少 $P0/SHA256SUMS"
 [ -f "$P0/local/local.nix" ] || die "缺少 $P0/local/local.nix"
-[ -f "$P0/host-ssh/ssh_host_ed25519_key" ] || die "缺少 P0 ed25519 host key"
-[ -f "$P0/host-ssh/ssh_host_ed25519_key.pub" ] || die "缺少 P0 ed25519 host key 公钥"
+[ -f "$SCRIPT_DIR/secrets/host-ssh.yaml" ] || die "仓库缺少 secrets/host-ssh.yaml"
 [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] || die "仓库缺少 secrets/secrets.yaml"
+BACKUP_KEY="$P0/sops/sops-backup_ed25519"
+[ -f "$BACKUP_KEY" ] || die "缺少 P0 SOPS 备份私钥: $BACKUP_KEY"
 
-# 与 install.sh 的固化范围保持一致：恢复 ed25519、rsa、mldsa44（存在即恢复）。
+# host key 由仓库 secrets/host-ssh.yaml 恢复；P0 不再保存明文 host-ssh/。
 # 三类 host key 都会进入客户端 known_hosts，不能只恢复其中一部分。
-HOST_KEYS=("$P0/host-ssh/ssh_host_ed25519_key")
-HOST_PUBS=("$P0/host-ssh/ssh_host_ed25519_key.pub")
-for _alg in rsa mldsa44_ed25519; do
-  _key="$P0/host-ssh/ssh_host_${_alg}_key"
-  _pub="$P0/host-ssh/ssh_host_${_alg}_key.pub"
-  [ -f "$_key" ] || continue
-  [ -f "$_pub" ] || die "P0 ${_alg} host key 缺少公钥"
-  HOST_KEYS+=("$_key")
-  HOST_PUBS+=("$_pub")
-done
-unset _alg _key _pub
+HOST_KEY_FILES=(ssh_host_ed25519_key ssh_host_rsa_key ssh_host_mldsa44_ed25519_key)
+HOST_PUB_FILES=(ssh_host_ed25519_key.pub ssh_host_rsa_key.pub ssh_host_mldsa44_ed25519_key.pub)
+
+extract_host_keys() {
+  local outdir="$1"
+  install -d -m700 "$outdir"
+  nix --extra-experimental-features 'nix-command flakes' \
+    shell nixpkgs#sops nixpkgs#ssh-to-age --command bash -c '
+      set -euo pipefail
+      outdir=$1
+      backup_key=$2
+      config=$3
+      host_secrets=$4
+      export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i $backup_key"
+      umask 077
+      sops --config "$config" -d --extract "[\"host-ssh-ed25519\"]" "$host_secrets" > "$outdir/ssh_host_ed25519_key"
+      sops --config "$config" -d --extract "[\"host-ssh-ed25519-pub\"]" "$host_secrets" > "$outdir/ssh_host_ed25519_key.pub"
+      sops --config "$config" -d --extract "[\"host-ssh-rsa\"]" "$host_secrets" > "$outdir/ssh_host_rsa_key"
+      sops --config "$config" -d --extract "[\"host-ssh-rsa-pub\"]" "$host_secrets" > "$outdir/ssh_host_rsa_key.pub"
+      sops --config "$config" -d --extract "[\"host-ssh-mldsa44-ed25519\"]" "$host_secrets" > "$outdir/ssh_host_mldsa44_ed25519_key"
+      sops --config "$config" -d --extract "[\"host-ssh-mldsa44-ed25519-pub\"]" "$host_secrets" > "$outdir/ssh_host_mldsa44_ed25519_key.pub"
+    ' _ "$outdir" "$BACKUP_KEY" "$SCRIPT_DIR/.sops.yaml" "$SCRIPT_DIR/secrets/host-ssh.yaml"
+  local f
+  for f in "${HOST_KEY_FILES[@]}" "${HOST_PUB_FILES[@]}"; do
+    [ -s "$outdir/$f" ] || die "解密后缺少 host key: $f"
+  done
+}
 
 info "校验 P0: $P0"
 if ! (cd "$P0" && sha256sum -c SHA256SUMS); then
@@ -104,6 +122,10 @@ if [ -x "$SCRIPT_DIR/scripts/check-stale-paths.sh" ]; then
 fi
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
+  CHECK_DIR="$(mktemp -d)"
+  trap 'rm -rf "$CHECK_DIR"' EXIT
+  extract_host_keys "$CHECK_DIR"
+  info "host key 解密校验通过"
   info "校验通过；--check-only 不修改 /etc/ssh，不执行安装"
   exit 0
 fi
@@ -129,8 +151,8 @@ fi
 info "目标磁盘: $DISK"
 info "安装 profile: $INSTALL_PROFILE"
 info "将恢复 host key:"
-for key in "${HOST_KEYS[@]}"; do
-  printf '  %s\n' "${key##*/}"
+for key in "${HOST_KEY_FILES[@]}"; do
+  printf '  %s\n' "$key"
 done
 printf '将覆盖 %s\n' "$LOCAL_DEST"
 printf '输入 RESTORE 继续，其他任意输入取消: '
@@ -157,11 +179,11 @@ fi
 OWNER="$(stat -c '%u' "$SCRIPT_DIR")"
 GROUP="$(stat -c '%g' "$SCRIPT_DIR")"
 INSTALL_SUCCEEDED=0
+HOST_TMP=""
 
 rollback_restore() {
-  local key pub base
-  for key in "${HOST_KEYS[@]}"; do
-    base="${key##*/}"
+  local base pub
+  for base in "${HOST_KEY_FILES[@]}"; do
     if [ -n "$KEY_BACKUP" ] && [ -f "$KEY_BACKUP/$base" ]; then
       install -m600 -o root -g root "$KEY_BACKUP/$base" /etc/ssh/
     else
@@ -187,17 +209,20 @@ cleanup_on_exit() {
     warn "安装未成功，恢复 Live 环境中的 host key 和 local.nix"
     rollback_restore
   fi
+  [ -z "$HOST_TMP" ] || rm -rf "$HOST_TMP"
   exit "$rc"
 }
 trap cleanup_on_exit EXIT
 
-info "恢复 SSH host key"
+info "从仓库 secrets/host-ssh.yaml 解密 SSH host key"
 install -d -m700 /etc/ssh
-for key in "${HOST_KEYS[@]}"; do
-  install -m600 -o root -g root "$key" /etc/ssh/
+HOST_TMP="$(mktemp -d)"
+extract_host_keys "$HOST_TMP"
+for base in "${HOST_KEY_FILES[@]}"; do
+  install -m600 -o root -g root "$HOST_TMP/$base" "/etc/ssh/$base"
 done
-for pub in "${HOST_PUBS[@]}"; do
-  install -m644 -o root -g root "$pub" /etc/ssh/
+for base in "${HOST_PUB_FILES[@]}"; do
+  install -m644 -o root -g root "$HOST_TMP/$base" "/etc/ssh/$base"
 done
 
 info "恢复 $LOCAL_DEST"
