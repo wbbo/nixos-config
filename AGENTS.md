@@ -30,7 +30,7 @@
 
 ```bash
 ./build.sh                              # 日常改配置用这个：先做 swap/resume 适配（构建后由 trap 还原），再 nixos-rebuild switch
-./build.sh -d /dev/sda [--p0 <备份目录>]  # Live CD 下带 --p0 转同身份恢复安装(restore-install.sh)，否则转 install.sh；已装系统传参给 nixos-rebuild
+./build.sh -d /dev/sda [--backup-key <文件>]  # Live CD 下带 --backup-key 转同身份恢复安装(restore-install.sh)，否则转 install.sh；已装系统传参给 nixos-rebuild
 nixos-rebuild build --flake .#nixos     # 只构建不切换，用于验证
 nix flake update [input]                # 更新全部或单个 flake input
 sudo ./scripts/install.sh --disk /dev/sda   # Live ISO 全新安装 (默认 headless; 清空目标盘)

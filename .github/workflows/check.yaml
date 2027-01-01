@@ -21,5 +21,3 @@ jobs:
         run: nix flake check --no-build
       - name: Shell syntax
         run: bash -n scripts/*.sh
-      - name: Stale P0 path references
-        run: bash scripts/check-stale-paths.sh

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # NixOS 统一入口: Live CD → 全新安装 (install.sh); 已装系统 → 日常 switch
-# 用法: ./build.sh [-d /dev/xxx] [--p0 <备份目录>] [nixos-rebuild 额外参数...]
-# - 检测到 Live CD 环境自动转入安装流程 (需 -d 指定磁盘): 带 --p0 转
+# 用法: ./build.sh [-d /dev/xxx] [--backup-key <文件>] [nixos-rebuild 额外参数...]
+# - 检测到 Live CD 环境自动转入安装流程 (需 -d 指定磁盘): 带 --backup-key 转
 #   restore-install.sh 同身份恢复安装, 否则转 install.sh 全新安装; 装完重启后
 #   同一命令自动转为日常重建 —— 分发接收者只需记一个入口。
 # - 已装系统: 每次 switch 前自动适配 swapfile 大小 / resume_offset;
@@ -21,8 +21,8 @@ help() {
 用法 (环境感知, 按运行环境二选一):
   # Live CD 全新安装 (需 root, 参数转 install.sh)
   ${0##*/} -d /dev/xxx
-  # Live CD 同身份恢复安装 (转 restore-install.sh: 恢复 P0 的 host key/local.nix)
-  ${0##*/} -d /dev/xxx --p0 /path/to/nixos-p0-backup
+  # Live CD 同身份恢复安装 (转 restore-install.sh: 恢复 host key/local.nix)
+  ${0##*/} -d /dev/xxx --backup-key /path/to/backup-key
   # 已装系统日常重建 (额外参数原样透传 nixos-rebuild)
   ${0##*/} [nixos-rebuild 额外参数...]
 
@@ -36,7 +36,7 @@ help() {
 
 选项:
   -d, --disk <设备>       目标磁盘设备 (仅 Live 安装模式, 必需)
-  --p0 <目录>              P0 备份目录 (仅 Live 安装模式生效, 转入 restore-install.sh
+  --backup-key <文件>      备份私钥 (仅 Live 安装模式生效, 转入 restore-install.sh
                            同身份恢复安装; 日常环境直接报错指路)
   --desktop                安装/切换到桌面配置
   --headless               保持/切换到无桌面配置
@@ -63,22 +63,22 @@ is_live() {
   [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = "tmpfs" ] || [ -d /nix/.ro-store ]
 }
 
-# --p0 统一入口: 只探测是否出现 (不剥离, 参数原样透传给安装脚本)。实际恢复
+# --backup-key 统一入口: 只探测是否出现 (不剥离, 参数原样透传给安装脚本)。实际恢复
 # 只在 Live ISO 执行 (restore-install.sh 硬守卫兜底); 日常环境在此直接报错
-# 指路, 避免 --p0 漏进 nixos-rebuild 报出难懂的未知参数错。
-HAS_P0=0
-_p0_prev=""
+# 指路, 避免 --backup-key 漏进 nixos-rebuild 报出难懂的未知参数错。
+HAS_BACKUP_KEY=0
+_backup_key_prev=""
 for _arg in "$@"; do
-  if [ "$_p0_prev" = 1 ]; then break; fi
+  if [ "$_backup_key_prev" = 1 ]; then break; fi
   case "$_arg" in
-    --p0=*) HAS_P0=1; break ;;
-    --p0) HAS_P0=1; _p0_prev=1 ;;
+    --backup-key=*) HAS_BACKUP_KEY=1; break ;;
+    --backup-key) HAS_BACKUP_KEY=1; _backup_key_prev=1 ;;
   esac
 done
-if [ "$HAS_P0" = 1 ] && ! is_live; then
-  die "--p0 仅在 Live ISO 安装时生效。同身份重装请在 Live 环境运行:
-  ${0##*/} --p0 <备份目录> -d <磁盘> [--desktop|--headless]
-已装系统校验备份可用: bash scripts/restore-install.sh --p0 <备份目录> --check-only"
+if [ "$HAS_BACKUP_KEY" = 1 ] && ! is_live; then
+  die "--backup-key 仅在 Live ISO 安装时生效。同身份重装请在 Live 环境运行:
+  ${0##*/} --backup-key <文件> -d <磁盘> [--desktop|--headless]
+已装系统校验备份可用: bash scripts/restore-install.sh --backup-key <文件> --check-only"
 fi
 
 # build.sh 需要 root: 非 root 直接 re-exec sudo, 避免先做 adapt 再在最后的
@@ -90,8 +90,8 @@ fi
 
 # ---- 环境感知分流: Live CD → 安装流程 ----
 if is_live; then
-  if [ "$HAS_P0" = 1 ]; then
-    info "检测到 Live CD 环境 + --p0, 转入同身份恢复安装流程 (restore-install.sh)"
+  if [ "$HAS_BACKUP_KEY" = 1 ]; then
+    info "检测到 Live CD 环境 + --backup-key, 转入同身份恢复安装流程 (restore-install.sh)"
     exec "$SCRIPT_DIR/scripts/restore-install.sh" "$@"
   fi
   info "检测到 Live CD 环境, 转入全新安装流程 (install.sh)"
@@ -102,7 +102,7 @@ fi
 # users.users.<mainUser> 从配置中消失，重建后现有普通用户会被删除。
 LOCAL_NIX="$SCRIPT_DIR/hosts/default/local.nix"
 if [ ! -f "$LOCAL_NIX" ]; then
-  die "缺少 $LOCAL_NIX：可从 hosts/default/local.nix.example 复制并修改，或从 P0/备份恢复；拒绝使用默认 mainUser，以免删除现有用户"
+  die "缺少 $LOCAL_NIX：可从 hosts/default/local.nix.example 复制并修改，或从备份恢复；拒绝使用默认 mainUser，以免删除现有用户"
 fi
 
 # ---- 已装系统: 读取安装 profile, 解析 build 参数 ----

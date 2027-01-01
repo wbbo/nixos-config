@@ -41,6 +41,8 @@
       ### SSH 用户密钥 (id_ed25519 私钥 + 公钥)
       # ssh.nix 激活钩子再生 ~/.ssh/id_ed25519{,.pub}: 重装/换机一份 secrets
       # 恢复全部身份。私钥 YAML 块标量多行存储 (同 mihomo-subscription-url 先例)。
+      # 同一 defaultSopsFile 还包含 host key 恢复字段（host-* / ssh-mldsa44-ed25519），
+      # 仅供 restore-install.sh 用 --extract 读取，不在这里声明，避免写进用户 ~/.ssh。
       ssh-id-ed25519 = {
         owner = config.mainUser;
         mode = "0400";

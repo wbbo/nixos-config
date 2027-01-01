@@ -13,16 +13,16 @@
 
 ### 重装/换盘（推荐）
 
-适用于旧机退役、新机继承旧 host key。前提：Live ISO 已 clone 仓库，P0 已解包。
+适用于旧机退役、新机继承旧 host key。前提：Live ISO 已 clone 仓库，已从本机密钥备份执行 `mihomo/key.sh` 生成 `mihomo/backup-key`。
 
 ```bash
 sudo ./build.sh \
-  --p0 /path/to/nixos-p0-backup \
+  --backup-key /path/to/nixos-config/mihomo/backup-key \
   --disk /dev/nvme0n1 \
   --desktop
 ```
 
-`build.sh` 在 Live 环境检测到 `--p0` 即转入 `scripts/restore-install.sh`（直接调用该脚本等价）：校验 P0 的 `SHA256SUMS`、恢复 host key/`local.nix`，再通过 `build.sh` 调用 `install.sh`；覆盖前要求输入 `RESTORE`，失败会回滚。它不生成新 host key，也不改 `.sops.yaml`。默认 headless；只校验可加 `--check-only`。
+`build.sh` 在 Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`（直接调用该脚本等价）：用备份私钥解密 `secrets/secrets.yaml`、恢复 host key，并使用仓库中的 `local.nix`，再调用 `install.sh`；覆盖前要求输入 `RESTORE`，失败会回滚。它不生成新 host key，也不改 `.sops.yaml`。默认 headless；只校验可加 `--check-only`。
 
 ### 全新安装/新 host key
 
@@ -98,45 +98,13 @@ sudo nixos-rebuild switch --rollback
 
 | 数据 | 用途 |
 |---|---|
-| `ssh_host_ed25519_key` | sops 解密身份 |
-| `sops-backup_ed25519` | 第二解密路径（`/home/wbb/code/nixos-config/mihomo/nixos-p0-backup/sops/sops-backup_ed25519`） |
-| 签名 key/口令 | P0 归档签名，不是安装必需 |
+| `secrets/secrets.yaml` | 业务 secret + 三对 host key；host + backup recipients |
+| `mihomo/key.sh` | 本机私钥备份脚本（700，gitignore） |
+| `mihomo/backup-key` | 由 `key.sh` 生成，供 `restore-install.sh --backup-key` 使用 |
 
-本机 P0（`mihomo/` 被 `.gitignore` 忽略，`git clone` 不会带回）：
-
-```text
-/home/wbb/code/nixos-config/mihomo/nixos-p0-backup/
-```
+`mihomo/` 被 `.gitignore` 忽略；`key.sh` 和 `backup-key` 必须单独复制到受控位置。完整恢复步骤见 [doc/restore.md](doc/restore.md)。
 
 当前只有本机一份；应复制到外部加密介质。host key 和 backup key 都丢失时无法解密现有 secrets，只能重建。
-
-## 旧 P0 路径检查
-
-扫描仓库：
-
-```bash
-./scripts/check-stale-paths.sh
-```
-
-扫描 P0 目录：
-
-```bash
-sudo ./scripts/check-stale-paths.sh --p0-dir /home/wbb/code/nixos-config/mihomo/nixos-p0-backup
-```
-
-负向测试：临时写入旧路径，确认脚本返回 `STALE_COUNT=1` 和 `RC=1`：
-
-```bash
-tmp=$(mktemp -d)
-legacy_prefix=/root/sops-backup-
-legacy_path="${legacy_prefix}offline"
-printf '%s\n' "$legacy_path" > "$tmp/stale.txt"
-./scripts/check-stale-paths.sh --no-repo --p0-dir "$tmp"
-echo "RC=$?"
-rm -rf "$tmp"
-```
-
-CI 和 `restore-install.sh --check-only` 已自动执行该检查。
 
 ## 文件系统与安全
 
@@ -149,8 +117,8 @@ CI 和 `restore-install.sh --check-only` 已自动执行该检查。
 
 swapfile 由 `build.sh` 按内存适配；`hibernate-now` 会在 swap 小于内存时拒绝休眠。
 
-- secrets 是 sops 密文，可提交；host key 只以 `secrets/host-ssh.yaml` 的 backup-only 密文提交，backup key 不可提交。
-- `local.nix` 不入库，需随 P0 保存。
+- secrets 是 sops 密文，可提交；host key 已并入 `secrets/secrets.yaml`，backup key 不可提交。
+- `local.nix` 不入库，备份目录也不包含；重装前从本机备份或示例放入仓库。
 - 签名私钥/SSH 私钥只能放在受控位置；解密口令不放入归档或备份目录。
 - 仅支持 `x86_64-linux`；ARM 需要新增 flake output 和硬件配置。
 
