@@ -17,10 +17,10 @@
 ## Key Directories
 
 - `flake.nix` — 入口：`hostName`/`hostDir`、桌面与 headless 两个配置。
-- `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix.example`（本机定制模板；`local.nix` 未跟踪）。
+- `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix.example`（本机定制模板；`local.nix` 未跟踪）、`vmware.nix`/`qemu.nix`（可选 VM guest 模块，由 local.nix 按需 import）、`mihomo-local-patch.sh`（local.nix 可选引用的本机 mihomo 规则补丁）。
 - `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入；涵盖网络、硬件、桌面、登录、secrets、snapper、data-disk、mihomo、虚拟化、nix-ld 等（如 `modules/nixos/networking.nix`）。
 - `modules/home/` — Home Manager 模块；桌面/应用配置位于 `programs/<name>.nix`（如 `modules/home/programs/git.nix`），`persist.nix` 是用户级持久化清单。
-- `scripts/` — `install.sh`（Live ISO 全新安装；默认 headless，`--desktop` 首装桌面；由 build.sh 在 Live 环境自动调用）、`restore-install.sh`（同身份恢复安装，由 build.sh 带 `--backup-key` 时调用）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）。
+- `scripts/` — `install.sh`（Live ISO 全新安装；默认 headless，`--desktop` 首装桌面；由 build.sh 在 Live 环境自动调用）、`restore-install.sh`（同身份恢复安装，由 build.sh 带 `--backup-key` 时调用）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）、`vt-cjk.sh`（VT 控制台 CJK 字体终端 fbterm，配合安装输出的双语机制）。
 - `patches/` — 上游补丁（如 `spice-gtk-wayland-mouse.patch`），经 overlay/`overrideAttrs` 应用。
 - `secrets/` — `secrets.template.yaml` 明文模板与 `secrets.yaml`（sops 密文）。
 - `doc/` — 方案与记录：`ai-coding.md`（Magpie/AI 工具链）、`fix-history.md`（根因与修复记录）、`wework.md`（微信/Wine 适配）。
@@ -96,7 +96,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 
 ## Testing & QA
 
-- **无自动化测试套件**：项目没有自动化测试套件；无 `tests/`、`nixosTest`、`checks` output、CI、pre-commit 或 lint 配置。验证以构建为主：
+- **无自动化测试套件，但有 CI 评估**：项目没有单元测试/nixosTest；`.github/workflows/check.yaml` 在 push/PR 时跑 `nix flake check --no-build`（flake 求值）+ `bash -n scripts/*.sh`。本地验证以构建为主：
   1. 修改后跑 `nixos-rebuild build --flake .#nixos`（或 `./build.sh` 实机切换）；
   2. 改动 `*.sh` 跑 `bash -n`；
   3. 提交前跑 `git diff --check`；
