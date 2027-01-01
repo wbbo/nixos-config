@@ -5,7 +5,7 @@
   # (python 扩展, 由 nautilus-python 加载)。
   #
   # 三方协作 (缺一不可):
-  # 1. modules/nixos/packages.nix: nautilus 被 override, 把 libnautilus-python.so
+  # 1. modules/nixos/base/packages.nix: nautilus 被 override, 把 libnautilus-python.so
   #    软链进它自己的 lib/nautilus/extensions-4/ —— Nautilus 只扫该目录,
   #    不搜索 XDG (二进制内硬编码单一路径, 实测), 不注入则加载器不可见。
   # 2. 本文件: 扩展 .py 投放到 XDG 的 nautilus-python/extensions/ (加载器
@@ -65,7 +65,7 @@
 
   # 目录默认处理器 —— 数据层补一条, 专治「Steam 里点浏览文件夹却打开了 kitty」。
   #
-  # 主机上的修复在 modules/nixos/desktop.nix (系统级 xdg.mime, 把
+  # 主机上的修复在 modules/nixos/desktop/desktop.nix (系统级 xdg.mime, 把
   # inode/directory 指向 Nautilus), `xdg-mime query` 确认生效。但 Steam 调文件
   # 管理器是在它自己的 pressure-vessel 沙箱里 —— 实测 `nsenter -t <steamwebhelper>
   # -m` 进去看: **/etc/xdg/mimeapps.list 不存在**, XDG_CONFIG_DIRS 里那些路径

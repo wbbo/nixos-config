@@ -35,7 +35,7 @@ let
   utils = import (pkgs.path + "/nixos/lib/utils.nix") { inherit lib config pkgs; };
   dirMountUnits = map (dir: "${utils.escapeSystemdPath "${homeDir}/${dir}"}.mount") cfg.dirs;
 
-  helpers = import ./lib/disk-helpers.nix { inherit lib pkgs; };
+  helpers = import ./disk-helpers.nix { inherit lib pkgs; };
 
   mountScript = helpers.mountScript {
     name = "media-disk-mount";

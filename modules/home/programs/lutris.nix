@@ -7,7 +7,7 @@
 #
 # 运行前提 (均已在别处满足, 此处不重复声明):
 # - 32 位图形栈: programs.steam 自动开 hardware.graphics.enable32Bit
-#   (见 modules/nixos/steam.nix 头注释)
+#   (见 modules/nixos/desktop/steam.nix 头注释)
 # - wine runner / DXVK 由 Lutris 自行下载到 ~/.local/share/lutris
 #   (已在 persist.nix 声明持久化, 重装后免重下)
 # - 性能工具 (mangohud / gamemode / gamescope) 当前未装: Lutris 按 PATH

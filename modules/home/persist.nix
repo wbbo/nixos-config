@@ -14,7 +14,7 @@
     # GVFS/udisks2 就不会把持久化目录当"挂载卷"上报, 文件管理器侧边栏不再
     # 显示它们。impermanence 的 submodule-options.nix 里每个目录的 hideMount
     # 默认值继承本项, 故声明一次即全局生效 —— 挂载时即隐藏, 不需要任何事后
-    # remount 补救 (原 modules/nixos/persist.nix 的 hide-persist-mounts 服务
+    # remount 补救 (原 modules/nixos/boot/persist.nix 的 hide-persist-mounts 服务
     # 因此退役, 那方案对新增目录还会漏)。
     # ⚠ 但"挂载时即隐藏"意味着**只对此后新建立的挂载生效**, 已挂载的不受影响:
     # x-gvfs-hide 是纯用户态选项 (x- 前缀不进内核, 故 findmnt / mountinfo 里
@@ -88,7 +88,7 @@
       # Flatpak 应用数据 (系统级装 /var/lib/flatpak 跨 rebuild 天然保留, 但
       # ~/.var/app/<app> 在 @root 属家目录需显式持久化):
       # 注: com.usebottles.bottles (7.1G) 不再走 impermanence —— 由
-      # modules/nixos/data-disk.nix 的 bottles-data 服务在启动时判断:
+      # modules/nixos/boot/data-disk.nix 的 bottles-data 服务在启动时判断:
       # 有数据盘挂 /data/bottles, 无盘回退 /persist/home/<user>/.var/app/...
       # 两种都是持久化。用 bind 而非符号链接: flatpak 沙盒解析该路径时拒绝
       # 绝对符号链接 (bubblewrap RESOLVE_BENEATH), bind mount 对沙盒透明。

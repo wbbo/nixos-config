@@ -58,7 +58,7 @@
                 };
                 # libvirt 数据 (qcow2/nvram/swtpm): 独立子卷, 让 snapper 的
                 # @persist 浅快照不钉住虚拟机镜像; 旧系统需手工转换, 见
-                # modules/nixos/persist.nix 的迁移说明。
+                # modules/nixos/boot/persist.nix 的迁移说明。
                 "@persist/var/lib/libvirt" = {
                   mountpoint = null;
                   mountOptions = [ "noatime" "compress=zstd:3" ];

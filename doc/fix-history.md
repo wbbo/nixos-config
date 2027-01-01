@@ -334,9 +334,9 @@ fallback:
 | 链路 | 管谁 | 位置 |
 |------|------|------|
 | niri config.kdl `cursor{ xcursor-theme }` | **桌面/合成器光标 (真源)** | `modules/home/niri/config.kdl` |
-| `XCURSOR_THEME` 环境变量 | 非 GTK 的 Wayland 应用 (kitty/Qt 等) | `modules/nixos/desktop.nix` |
+| `XCURSOR_THEME` 环境变量 | 非 GTK 的 Wayland 应用 (kitty/Qt 等) | `modules/nixos/desktop/desktop.nix` |
 | gsettings `…interface.cursor-theme` | **GTK 应用** (Nautilus/Firefox 等) | `modules/home/default.nix` (dconf) |
-| 包输出 | 主题资产本体 | `modules/nixos/packages.nix` (`catppuccin-cursors.<变体>`) |
+| 包输出 | 主题资产本体 | `modules/nixos/base/packages.nix` (`catppuccin-cursors.<变体>`) |
 
 **关键机制 (源码级)**:
 - **niri 桌面光标不读 `XCURSOR_THEME` 环境变量**, 只认 config.kdl (`cursor.rs`:
@@ -381,7 +381,7 @@ Mocha×Light (`#cdd6f4` 中性) → Mauve → Latte×Light (近白, 用户终选
 只管 `/bin/sh`, 而且要求解释器能跑 login shell。nix-ld 只影响 ELF 动态链接,
 对 shebang 路径无效。
 
-**修复**: `modules/nixos/packages.nix` 加 tmpfiles 强制软链
+**修复**: `modules/nixos/base/packages.nix` 加 tmpfiles 强制软链
 `L+ /bin/bash → ${pkgs.bashInteractive}/bin/bash` (`/bin` 只读, 只能由
 activation 期的 tmpfiles 建; 取 bashInteractive 与 `/bin/sh` 同包)。
 

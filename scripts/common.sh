@@ -88,7 +88,7 @@ sed_replace() {
 # install.sh disko 后补探共用): 仅替换数值, 其余内容不动; 注入失败非零退出,
 # 由调用方决定降级方式 (set -e 环境下勿裸调用)
 inject_resume_offset() {
-  local offset="$1" cfg="$SCRIPT_DIR/modules/nixos/boot.nix"
+  local offset="$1" cfg="$SCRIPT_DIR/modules/nixos/boot/boot.nix"
   sed_replace "s|resume_offset=[0-9]+|resume_offset=${offset}|" "$cfg"
 }
 
@@ -140,7 +140,7 @@ adapt_backup() {
     || die "无法清理适配备份目录 $b (权限异常), 请人工检查"
   mkdir -p "$b"
   for f in "hosts/${dir}/hardware-configuration.nix" "hosts/${dir}/disks.nix" \
-           "modules/nixos/boot.nix"; do
+           "modules/nixos/boot/boot.nix"; do
     if [ -f "$f" ]; then
       mkdir -p "$b/$(dirname "$f")"
       cp -p "$f" "$b/$f"
@@ -160,7 +160,7 @@ restore_adapt() {
   root_dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
   b="$(adapt_backup_dir)"
   for f in "hosts/${dir}/hardware-configuration.nix" "hosts/${dir}/disks.nix" \
-           "modules/nixos/boot.nix"; do
+           "modules/nixos/boot/boot.nix"; do
     owner="$(stat -c %u:%g "$f" 2>/dev/null || true)"
     [ -n "$owner" ] || owner="$(stat -c %u:%g "$root_dir" 2>/dev/null || true)"
     if [ -f "$b/.ready" ]; then

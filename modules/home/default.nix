@@ -48,7 +48,7 @@
     stateVersion = "26.11";
   };
 
-  # GTK 应用光标主题 —— 与系统 XCURSOR_THEME (modules/nixos/desktop.nix) /
+  # GTK 应用光标主题 —— 与系统 XCURSOR_THEME (modules/nixos/desktop/desktop.nix) /
   # niri config.kdl cursor{} 同值。
   # 为什么要有这处: GTK on Wayland **不读 XCURSOR_THEME 环境变量**, 只认
   # gsettings org.gnome.desktop.interface.cursor-theme, 未设时回退默认 Adwaita
@@ -77,7 +77,7 @@
   #   - `systemd.user.sessionVariables.LANG` → environment.d: 只在 user manager
   #     **启动时**生效, 随后被上面那句 import-environment 覆盖, 等于没设。
   #     (另注: Linger=yes, user manager 开机即起, 更早于此。)
-  #   - greetd 单元的 `Environment=LANG` (modules/nixos/greetd.nix): 只作用于
+  #   - greetd 单元的 `Environment=LANG` (modules/nixos/desktop/greetd.nix): 只作用于
   #     greetd 自身进程, 经 PAM 建会话时被 pam_env 的 DEFAULT= 重新设上, 传不
   #     进会话 —— 回滚并重启后实测 user manager 仍是 en_US。
   #

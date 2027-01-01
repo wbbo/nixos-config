@@ -1,5 +1,5 @@
 # fcitx5 中文输入法 —— Home Manager 用户配置
-# 系统配置见 modules/nixos/ime.nix
+# 系统配置见 modules/nixos/desktop/ime.nix
 { config, pkgs, lib, ... }: let
   # 注入雾凇拼音 (rime-ice) 词库，替代 fcitx5-chinese-addons
   # rimeDataPkgs 按顺序合并: rime-ice 在后可覆盖 rime-data 同名文件

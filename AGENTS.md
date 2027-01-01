@@ -10,15 +10,15 @@
 - `flake.nix` 通过 `specialArgs = { inherit inputs; hostName; }` 传参；HM 通过 `extraSpecialArgs = { inherit (inputs) noctalia; mainUser = config.mainUser; }` 获取用户与 `noctaliaPkg`（`_module.args`）。用户/主机名统一走 `config.mainUser` 与 `hostName`，禁止硬编码。
 - `hosts/default/local.nix.example` 可选：复制为 `hosts/default/local.nix`（已 gitignore）后填本机 `mainUser`、`hostName`、`dataDisk.dirs`、可选 NVIDIA、机器专属激活钩子。
 - 模块导入顺序敏感：impermanence **必须在 home-manager NixOS 模块之后**；HM 激活钩子（`lib.hm.dag.entryAfter`）决定配置投影时机。
-- 持久化：disko（`hosts/default/disks.nix`）建 `@root` / `@nix` / `@persist` / `@swap` 与嵌套 `@persist/.snapshots`；系统级 `modules/nixos/persist.nix` + 用户级 `modules/home/persist.nix` 显式列出持久化目录（`hideMounts = true`）。额外数据盘不写入 `disks.nix`（安装会把它一起格式化）：`modules/nixos/data-disk.nix` 自动挂载 `LABEL=data*` 到 `/persist/extra/<LABEL>`；`dataDisk.dirs` 将家目录 bind 到数据盘（该目录不再受 snapper 快照保护）。
-- Secrets：`modules/nixos/secrets.nix` 用 SSH host key 解密 `secrets/secrets.yaml` 到 `/run/secrets/*`；消费方包括 `github-netrc`、作者化执行部署、mihomo、magpie S3 等。`secrets/secrets.template.yaml` 是明文模板，`secrets.yaml` 必须保持 sops 密文。
+- 持久化：disko（`hosts/default/disks.nix`）建 `@root` / `@nix` / `@persist` / `@swap` 与嵌套 `@persist/.snapshots`；系统级 `modules/nixos/boot/persist.nix` + 用户级 `modules/home/persist.nix` 显式列出持久化目录（`hideMounts = true`）。额外数据盘不写入 `disks.nix`（安装会把它一起格式化）：`modules/nixos/boot/data-disk.nix` 自动挂载 `LABEL=data*` 到 `/persist/extra/<LABEL>`；`dataDisk.dirs` 将家目录 bind 到数据盘（该目录不再受 snapper 快照保护）。
+- Secrets：`modules/nixos/security/secrets.nix` 用 SSH host key 解密 `secrets/secrets.yaml` 到 `/run/secrets/*`；消费方包括 `github-netrc`、作者化执行部署、mihomo、magpie S3 等。`secrets/secrets.template.yaml` 是明文模板，`secrets.yaml` 必须保持 sops 密文。
 - 工具安装链：`build.sh` / `magpie-install.service` 只做异步调度（缺失检查 + `--no-block`），`magpie-install-{magpie,codex,pi,...}.service` 将官方安装器或 npm 包装到 `~/.local/bin`（或 `~/.local/share/*`）；HM 激活钩子 `triggerToolInstallers` 在 `reloadSystemd` 之后触发，timer 定期重试。相关工具数据已列入持久化清单。
 
 ## Key Directories
 
 - `flake.nix` — 入口：`hostName`/`hostDir`、桌面与 headless 两个配置。
 - `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix.example`（本机定制模板；`local.nix` 未跟踪）、`vmware.nix`/`qemu.nix`（可选 VM guest 模块，由 local.nix 按需 import）、`mihomo-local-patch.sh`（local.nix 可选引用的本机 mihomo 规则补丁）。
-- `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入；涵盖网络、硬件、桌面、登录、secrets、snapper、data-disk、mihomo、虚拟化、nix-ld 等（如 `modules/nixos/networking.nix`）。
+- `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入，按域分七个子目录：`base/`（基础系统）、`boot/`（引导/快照/持久化/数据盘）、`hardware/`（硬件与外设）、`net/`（网络与代理）、`desktop/`（桌面 profile 专属）、`security/`（secrets）、`vm/`（容器与虚拟化）（如 `modules/nixos/net/networking.nix`）。
 - `modules/home/` — Home Manager 模块；桌面/应用配置位于 `programs/<name>.nix`（如 `modules/home/programs/git.nix`），`persist.nix` 是用户级持久化清单。
 - `scripts/` — `install.sh`（Live ISO 全新安装；默认 headless，`--desktop` 首装桌面；由 build.sh 在 Live 环境自动调用）、`restore-install.sh`（同身份恢复安装，由 build.sh 带 `--backup-key` 时调用）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）、`vt-cjk.sh`（VT 控制台 CJK 字体终端 fbterm，配合安装输出的双语机制）。
 - `patches/` — 上游补丁（如 `spice-gtk-wayland-mouse.patch`），经 overlay/`overrideAttrs` 应用。
@@ -44,7 +44,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 
 ## Code Conventions & Common Patterns
 
-- **Nix**：2 空格缩进；注释与文档用简体中文，复杂逻辑写清「为什么」（含日期与实测证据）。文件名与用途一致（`modules/home/programs/git.nix`、`modules/nixos/networking.nix`）；文件/单元用 kebab-case（`magpie-install-codex.service`），选项用 camelCase（`mainUser`、`dataDisk`、`mihomo-ui`），程序模块为 `modules/home/programs/<tool>.nix`。
+- **Nix**：2 空格缩进；注释与文档用简体中文，复杂逻辑写清「为什么」（含日期与实测证据）。文件名与用途一致（`modules/home/programs/git.nix`、`modules/nixos/net/networking.nix`）；文件/单元用 kebab-case（`magpie-install-codex.service`），选项用 camelCase（`mainUser`、`dataDisk`、`mihomo-ui`），程序模块为 `modules/home/programs/<tool>.nix`。
 - **参数与选项**：模块参数常写 `{ config, lib, pkgs, ... }`；自定义选项放 `options`，配置放 `config = { ... }`。覆盖优先级：普通字面量 > `lib.mkDefault`；本机覆盖集中在 `local.nix` 用 `lib.mkForce`。
 - **服务/脚本**：`pkgs.writeShellApplication` 优先（配 `runtimeInputs`）；嵌入 Nix 的 `writeShellScript` 无自动 PATH，依赖命令必须写成 Nix store 绝对路径（`${pkgs.*}/bin/...`），注意 `''${VAR}` 转义。脚本遵循 `set -euo pipefail`，可复用 `scripts/common.sh` 的 `info/warn/die`。
 - **激活钩子**：`lib.hm.dag.entryAfter [ "writeBoundary" | "linkGeneration" | "reloadSystemd" ]`；涉及运行时生成文件用幂等 seed + 自愈/原子写（mktemp + rename），不要无条件覆盖或用 `cp` 把 store 文件复制进 `$HOME`（实体文件 clobber 雷区，`build.sh` 有 `preflight_hm_clobber` 预检）。
@@ -61,13 +61,13 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `hosts/default/disks.nix` — GPT + btrfs 子卷布局，swapfile 模板（`DISK_DEVICE_PLACEHOLDER` 由安装器替换）。
 - `hosts/default/hardware-configuration.nix` — 安装时生成、之后静态使用的硬件配置。
 - `hosts/default/local.nix.example` — 本机定制模板；复制为未跟踪的 `hosts/default/local.nix` 后填 `dataDisk.dirs`、可选 NVIDIA、本地激活钩子。
-- `modules/nixos/features.nix` — `features.audio.enable` 开关；桌面裁剪由 flake specialArg / `build.sh` profile 决定。
-- `modules/nixos/desktop-packages.nix` — 桌面 profile 的图形/办公软件包。
-- `modules/nixos/kmscon.nix` — headless 本地 TTY 的 kmscon + fontconfig 字体（desktop 不启用）。
-- `modules/nixos/default.nix` / `modules/home/default.nix` — base 与桌面模块聚合入口。
-- `modules/nixos/secrets.nix`、`modules/nixos/persist.nix`、`modules/nixos/data-disk.nix`、`modules/nixos/snapper.nix` — 核心基础设施。
+- `modules/nixos/base/features.nix` — `features.audio.enable` 开关；桌面裁剪由 flake specialArg / `build.sh` profile 决定。
+- `modules/nixos/desktop/desktop-packages.nix` — 桌面 profile 的图形/办公软件包。
+- `modules/nixos/hardware/kmscon.nix` — headless 本地 TTY 的 kmscon + fontconfig 字体（desktop 不启用）。
+- `modules/nixos/default.nix` / `modules/home/default.nix` — base 与桌面模块聚合入口（nixos 侧按域分子目录导入，`desktop/` 经 `lib.optionals desktop` 门控）。
+- `modules/nixos/security/secrets.nix`、`modules/nixos/boot/persist.nix`、`modules/nixos/boot/data-disk.nix`、`modules/nixos/boot/snapper.nix` — 核心基础设施。
 - `modules/home/persist.nix` — 用户级持久化唯一清单。
-- `modules/nixos/mihomo-ruleset.nix` — mihomo 本地规则集（固定 upstream rev，activation 从 Nix store 复制）。
+- `modules/nixos/net/mihomo-ruleset.nix` — mihomo 本地规则集（固定 upstream rev，activation 从 Nix store 复制）。
 - `modules/home/programs/magpie.nix` — AI 工具异步安装/服务/S3 同步；不安装或写 Pi/Magpie 插件清单。
 - `build.sh`、`scripts/install.sh`、`scripts/restore-install.sh`、`scripts/adapt-hardware.sh`、`scripts/common.sh` — 构建与安装链路；唯一用户入口是 `build.sh`，按环境分流到安装脚本。
 - `README.md`、`doc/ai-coding.md`、`doc/fix-history.md`、`doc/wework.md` — 安装流程、工具链与历史踩坑；改相关模块前先读对应文档。
@@ -76,7 +76,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 
 - **运行时**：NixOS 26.11 + flakes（`nix-command`/`flakes` 已启用），系统 `x86_64-linux`；`nixpkgs`/`home-manager` 锁定 26.11；`noctalia` 刻意不跟随 nixpkgs（独立 pin，避免 quickshell/luau API 不兼容）；`impermanence` 使用自身 nixpkgs/HM 输入。
 - **工具链**：无 nixfmt/lint/formatter 配置（仓库无独立 formatter/lint 配置）；shell 语法用 `bash -n`；补丁放 `patches/` 并经 `overrideAttrs`/overlay 应用。
-- **非 Nix 工具**：Magpie / pi / rtk 由 `magpie-install.service` 补装（异步单元，详见 `doc/ai-coding.md`）到 `~/.local/bin` 等路径；bili/billion-context 与 context-mode 不由 NixOS/Home-Manager 安装或写清单，由 Pi 与 Magpie 各自按需安装；NixOS 只持久化 `~/.config/magpie`、`~/.pi` 等数据目录。`modules/nixos/services.nix` 提供 nix-ld + GTK3/WebKitGTK 库闭包供 Magpie 预编译二进制运行；Flatpak 管理 WeChat/OBS/Typora/Obsidian。
+- **非 Nix 工具**：Magpie / pi / rtk 由 `magpie-install.service` 补装（异步单元，详见 `doc/ai-coding.md`）到 `~/.local/bin` 等路径；bili/billion-context 与 context-mode 不由 NixOS/Home-Manager 安装或写清单，由 Pi 与 Magpie 各自按需安装；NixOS 只持久化 `~/.config/magpie`、`~/.pi` 等数据目录。`modules/nixos/base/services.nix` 提供 nix-ld + GTK3/WebKitGTK 库闭包供 Magpie 预编译二进制运行；Flatpak 管理 WeChat/OBS/Typora/Obsidian。
 - **Magpie 端口**：网关 `127.0.0.1:3425`、Web UI `127.0.0.1:3430`（key 在 `~/.config/magpie/web.env`）；S3 同步是共享配置权威源，本机只做本地投影收敛。
 - **Git**：`.gitignore` 采用白名单模式（`*` + `!*/` + 扩展名放行），新增文件类型必须显式用 `!` 放行；提交遵循下方 Commit & Pull Request 约定。
 
@@ -91,7 +91,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - 绝不提交明文 secret；`secrets/secrets.yaml` 必须保持 sops 密文，轮换与编辑流程见 `README.md`。
 - `.gitignore` 采用白名单模式，新增文件类型需显式用 `!` 放行。
 - 修改 `hosts/default/disks.nix` 会影响分区/swapfile 布局；`resume_offset` 等休眠参数由脚本自动注入与还原。
-- 额外数据盘不写进 `disks.nix`（安装会把它一起格式化）：独立 btrfs 盘 `LABEL=data*` 由 `modules/nixos/data-disk.nix` 自动挂到 `/persist/extra/<LABEL>`，新盘 `mkfs.btrfs -L data2` 即可动态接入；要迁家目录用 `dataDisk.dirs`（该目录不再受 snapper 快照保护）。
+- 额外数据盘不写进 `disks.nix`（安装会把它一起格式化）：独立 btrfs 盘 `LABEL=data*` 由 `modules/nixos/boot/data-disk.nix` 自动挂到 `/persist/extra/<LABEL>`，新盘 `mkfs.btrfs -L data2` 即可动态接入；要迁家目录用 `dataDisk.dirs`（该目录不再受 snapper 快照保护）。
 - Magpie / Codex 等非 Nix 打包工具由 `magpie-install.service` 补装，细节见 `doc/ai-coding.md`。
 
 ## Testing & QA
@@ -101,7 +101,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
   2. 改动 `*.sh` 跑 `bash -n`；
   3. 提交前跑 `git diff --check`；
   4. 系统/服务行为改动用 `./build.sh` 切换后检查 `systemctl --user --failed` 与 `journalctl --user -u <unit>`（必要时看 `systemctl --failed`、`/run/secrets/`）。
-- **边界情况**：任何涉及 swap/resume 的改动要验证 `build.sh` 退出后 `hosts/default/disks.nix`、`modules/nixos/boot.nix` 已还原（输出「硬件适配文件已还原」）；`hardware-configuration.nix` 不应在 build 中被修改。
+- **边界情况**：任何涉及 swap/resume 的改动要验证 `build.sh` 退出后 `hosts/default/disks.nix`、`modules/nixos/boot/boot.nix` 已还原（输出「硬件适配文件已还原」）；`hardware-configuration.nix` 不应在 build 中被修改。
 - **快照/回滚**：Snapper 只保护 `/persist`；系统回滚用 NixOS generations（`sudo nixos-rebuild switch --rollback` 或 GRUB）；`dataDisk.dirs` 迁移的目录不受 snapper 保护。
 - **实测优先**：没有确定性测试覆盖的 UI/服务改动，应在真实系统验证并记录证据（journal 日志、命令输出）；不要只靠静态推断。
 - **禁手改**：不要手工修改 `hosts/default/hardware-configuration.nix`（安装时由 `scripts/adapt-hardware.sh` 生成；硬件变化时重新运行安装阶段或手工更新）。

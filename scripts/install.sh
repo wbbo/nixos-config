@@ -483,7 +483,7 @@ ADAPT_GENERATE_HARDWARE=1 ADAPT_SKIP_RESUME=1 bash "$SCRIPT_DIR/scripts/adapt-ha
 # tmpfs 完整性自愈: 低内存 Live CD 实测文件内容会被静默清零 (shmem 页随 swap
 # 重建丢失), 三个适配相关文件任一为空则从 git 恢复 (boot.nix 恢复占位版,
 # resume_offset 由下方 disko 后补探重新注入); 恢复不了才失败
-for f in "$DISKO_CFG" "hosts/${HOST_DIR}/hardware-configuration.nix" modules/nixos/boot.nix; do
+for f in "$DISKO_CFG" "hosts/${HOST_DIR}/hardware-configuration.nix" modules/nixos/boot/boot.nix; do
   if [ ! -s "$f" ]; then
     warn_t "$f 内容丢失 (tmpfs 页丢失?), 尝试从 git 恢复" "$f lost (tmpfs page drop?); restoring from git"
     git checkout -- "$f" 2>/dev/null || true
@@ -866,7 +866,7 @@ else
   # 复制完整性校验: 源在 tmpfs, 低内存下文件内容可能已被清零 (本会话实测),
   # cp 会连损坏内容一起复制 —— 大小不符的文件提示重启后 git 恢复
   for f in flake.nix flake.lock hosts/default/disks.nix \
-           hosts/default/hardware-configuration.nix modules/nixos/boot.nix; do
+           hosts/default/hardware-configuration.nix modules/nixos/boot/boot.nix; do
     SRC_S=$(stat -c %s "$SCRIPT_DIR/$f" 2>/dev/null || echo 0)
     DST_S=$(stat -c %s "$DEST/$f" 2>/dev/null || echo 0)
     if [ "$SRC_S" != "$DST_S" ] || [ "$DST_S" = 0 ]; then

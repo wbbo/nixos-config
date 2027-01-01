@@ -1,6 +1,6 @@
 # fish shell 用户配置
 # 二进制与 /etc/fish vendor 补全由**系统级** programs.fish.enable 提供
-# (modules/nixos/packages.nix), 此处 programs.fish 只负责用户级:
+# (modules/nixos/base/packages.nix), 此处 programs.fish 只负责用户级:
 # ~/.config/fish/config.fish 与 functions/。
 #
 # 为什么启用 HM 的 fish 模块 (2026-09-29): home.sessionVariables 在 HM 里只

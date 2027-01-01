@@ -67,7 +67,7 @@ let
     lib.attrNames cfg.dirs
   );
 
-  helpers = import ./lib/disk-helpers.nix { inherit lib pkgs; };
+  helpers = import ./disk-helpers.nix { inherit lib pkgs; };
 
   mountScript = helpers.mountScript {
     name = "extra-disks-mount";
