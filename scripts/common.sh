@@ -9,6 +9,31 @@ info() { echo -e "${GREEN}==>${NC} $*"; }
 warn() { echo -e "${YELLOW}⚠${NC}  $*"; }
 die()  { echo -e "${RED}✗${NC}  $*" >&2; exit 1; }
 
+# ---- 双语输出: VT 控制台无 CJK 字形, 关键信息切英文 (2027-01) ----
+# Linux VT 控制台字体固定 512 字形位, 内核字体不含汉字: Live ISO 在 VMware/
+# 物理控制台上跑安装时, 中文一律显示为方块 (实测)。ssh (/dev/pts/N) 与图形
+# 终端由终端侧渲染, 中文正常; 无 tty (重定向进日志) 也按中文处理, 保证
+# install.log 始终是完整中文。只给关键横幅/确认提示/致命错误双语, 细节信息
+# 保持中文 (通过 ssh 或看日志阅读), 避免全量维护两套文案。
+tty_is_vt() {
+  case "$(tty 2>/dev/null)" in
+    /dev/tty[0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# t <中文> <英文>: VT 控制台输出英文, 其余 (ssh/图形终端/日志) 输出中文。
+t() {
+  if tty_is_vt; then
+    printf '%s\n' "$2"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+# 双语变体: info_t/warn_t/die_t <中文> <英文>
+info_t() { info "$(t "$1" "$2")"; }
+warn_t() { warn "$(t "$1" "$2")"; }
+die_t()  { die  "$(t "$1" "$2")"; }
+
 # 从 flake.nix 解析主机名 (let hostName, 覆盖 default)
 # 注意 || true: set -euo pipefail 下 grep 无匹配会让命令替换静默终止整个脚本,
 # 导致 :-nixos 兜底不可达

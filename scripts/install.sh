@@ -11,6 +11,10 @@ cd "$SCRIPT_DIR"
 # 公共函数 (info/warn/die/host_name/host_dir), 与 scripts/ 下脚本共用
 source "$SCRIPT_DIR/scripts/common.sh"
 
+# VT 控制台提前告知: 中文字形缺失是显示限制, 输出本身完好 (日志/ssh 可读)
+tty_is_vt && warn_t "当前为 VT 控制台 (无中文字体), 中文细节将显示为方块; 关键步骤以英文提示。" \
+  "NOTE: VT console without CJK fonts — Chinese detail lines show as boxes; key steps are printed in English."
+
 SCRIPT_NAME="$(basename "$0")"
 
 DISK=""
@@ -62,7 +66,7 @@ esac
 REMAINING_ARGS=("$@")
 if [ -z "$DISK" ] && [ ${#REMAINING_ARGS[@]} -gt 0 ]; then
   DISK="${REMAINING_ARGS[0]}"
-  [ ${#REMAINING_ARGS[@]} -gt 1 ] && warn "多余的参数将被忽略, 仅使用 $DISK"
+  [ ${#REMAINING_ARGS[@]} -gt 1 ] && warn_t "多余的参数将被忽略, 仅使用 $DISK" "extra args ignored, using only $DISK"
 fi
 
 [ -n "$DISK" ] || die "缺少 --disk 参数 (安装用法见 ./build.sh -h)"
@@ -85,9 +89,9 @@ fi
 # 环境 (tmpfs), 安装完成后 reboot 即弃, 新系统从自身配置启动, oomd 状态
 # 由 NixOS 声明式管理。停用失败仅 warn: 无碍继续 (真 OOM 由内核兜底)。
 if systemctl stop systemd-oomd 2>/dev/null; then
-  info "已停用 systemd-oomd (Live CD 临时环境, 防止OOM)"
+  info_t "已停用 systemd-oomd (Live CD 临时环境, 防止OOM)" "systemd-oomd stopped (Live CD temp env, OOM protection)"
 else
-  warn "停用 systemd-oomd 失败 (可能未启用), nix 进程仍可能被 oomd 击杀"
+  warn_t "停用 systemd-oomd 失败 (可能未启用), nix 进程仍可能被 oomd 击杀" "Failed to stop systemd-oomd (maybe not enabled); nix procs may still be oomd-killed"
 fi
 
 # 解析真实设备名 (处理 /dev/disk/by-id 等符号链接)
@@ -108,22 +112,22 @@ retry() {
   local attempt=0 rc=1
   while :; do
     attempt=$((attempt + 1))
-    info "$desc 第 $attempt 次 (Ctrl-C 可中止; 长时静默属正常, 勿中断)..."
+    info_t "$desc 第 $attempt 次 (Ctrl-C 可中止; 长时静默属正常, 勿中断)..." "$desc: attempt $attempt (Ctrl-C aborts; long silence is normal, do not interrupt)..."
     if "$@"; then
       return 0
     else
       rc=$?
     fi
-    warn "$desc 退出 (rc=$rc)"
+    warn_t "$desc 退出 (rc=$rc)" "$desc exited (rc=$rc)"
     # SIGINT (Ctrl-C, rc=130) 是用户主动中止, 不允许重试拉起下一轮
     # (实测 ^C 后 retry 继续跑, 用户需连按多次才能退出)
     if [ "$rc" = 130 ]; then
-      die "$desc 被用户中断 (Ctrl-C), 已停止重试"
+      die_t "$desc 被用户中断 (Ctrl-C), 已停止重试" "$desc interrupted by user (Ctrl-C); retries stopped"
     fi
     if [ "$RETRY_N" -gt 0 ] 2>/dev/null && [ "$attempt" -ge "$RETRY_N" ]; then
       return "$rc"
     fi
-    warn "  ${RETRY_WAIT_S}s 后自动重试 (增量保留, 已完成部分不重复)..."
+    warn_t "  ${RETRY_WAIT_S}s 后自动重试 (增量保留, 已完成部分不重复)..." "  retrying in ${RETRY_WAIT_S}s (incremental; finished work is kept)..."
     # 清 nix fetcher 缓存: 首拉撞网络坏窗口时损坏结果会被缓存毒化, 命中
     # 毒化缓存的重试永不自愈 (实测 "flake.nix does not exist" 同错循环)
     rm -f /root/.cache/nix/fetcher-cache-v4.sqlite
@@ -229,27 +233,31 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
 fi
 
 echo ""
-warn "即将清空 $DISK 全盘数据!"
+warn_t "即将清空 $DISK 全盘数据!" "WARNING: ALL DATA on $DISK will be DESTROYED!"
 lsblk -o NAME,SIZE,TRAN,MODEL,SERIAL "$REAL_DISK"
 echo ""
 # 必须输入完整设备路径或 YES; 回车不再默认放行。read 失败 (非交互 EOF)
 # 一律取消 —— 全盘 wipe 不允许无人值守静默触发。
-printf "确认清空请完整输入 %s (或 YES), 其他任意输入取消: " "$DISK"
+if tty_is_vt; then
+  printf "Type the FULL device path %s (or YES) to CONFIRM wiping ALL data, anything else cancels: " "$DISK"
+else
+  printf "确认清空请完整输入 %s (或 YES), 其他任意输入取消: " "$DISK"
+fi
 if read -r confirm && { [ "$confirm" = "$DISK" ] || [ "$confirm" = "$REAL_DISK" ] || [ "$confirm" = "YES" ]; }; then
   :
 else
-  info "已取消"; exit 0
+  info_t "已取消" "Cancelled"; exit 0
 fi
 
 # ============================================================================
 # 阶段 1: 环境准备
 # ============================================================================
-info "[1/4] 环境检查"
+info_t "[1/4] 环境检查" "[1/4] Environment check"
 MEM_MB=$(grep MemTotal /proc/meminfo | awk '{print int($2/1024)}' 2>/dev/null || echo 4096)
-info "可用内存: ${MEM_MB}M"
+info_t "可用内存: ${MEM_MB}M" "Available memory: ${MEM_MB}M"
 
 if [ "$MEM_MB" -lt 7680 ]; then
-  warn "内存不足 7.5G (7680M), 创建临时 zram"
+  warn_t "内存不足 7.5G (7680M), 创建临时 zram" "RAM < 7.5G (7680M); creating temp zram swap"
   # zram 阈值 7680 (而非 8192): 8G 整内存机不建 (8192 ≥ 7680), 7.5-8G 之间
   # 也不建 —— 留 0.5G 余量, 与下方 max-jobs/tmpfs 的 8192 低内存分档各有
   # 语义 (zram 更保守: 不足 7.5G 才需要压缩交换兜底)。
@@ -261,10 +269,10 @@ if [ "$MEM_MB" -lt 7680 ]; then
   if modprobe zram 2>/dev/null; then
     [ -e /dev/zram0 ] && { swapoff /dev/zram0 2>/dev/null || true; echo 1 > /sys/block/zram0/reset 2>/dev/null || true; }
     [ -e /sys/block/zram0/disksize ] && { echo "${ZRAM_MB}M" > /sys/block/zram0/disksize 2>/dev/null || true; }
-    mkswap /dev/zram0 2>/dev/null && swapon /dev/zram0 && info "zram swap 已启用 (${ZRAM_MB}M)" \
-      || warn "zram 启用失败, 继续安装"
+    mkswap /dev/zram0 2>/dev/null && swapon /dev/zram0 && info_t "zram swap 已启用 (${ZRAM_MB}M)" "zram swap enabled (${ZRAM_MB}M)" \
+      || warn_t "zram 启用失败, 继续安装" "zram setup failed; continuing"
   else
-    warn "zram 模块加载失败, 继续安装"
+    warn_t "zram 模块加载失败, 继续安装" "zram module load failed; continuing"
   fi
 fi
 
@@ -276,7 +284,7 @@ fi
 if [ "$MEM_MB" -lt 8192 ]; then
   export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 }max-jobs = 2"
-  info "低内存: 限制 nix 构建并发 (max-jobs=2, 削内存峰值)"
+  info_t "低内存: 限制 nix 构建并发 (max-jobs=2, 削内存峰值)" "Low RAM: limiting nix build concurrency (max-jobs=2)"
 fi
 
 # ---- tmpfs 扩容: 安全形态 (根分档 + store 层与虚拟内存联动) ----
@@ -292,8 +300,8 @@ resize_store_tmpfs() {
   cur_g=$(df -k /nix/.rw-store 2>/dev/null | awk 'NR==2{printf "%d", $2/1024/1024}')
   [ "${cur_g:-0}" -lt "$STORE_CAP_G" ] || return 0   # 只增不减
   mount -o remount,size="${STORE_CAP_G}G" /nix/.rw-store 2>/dev/null \
-    && info "store 可写层扩容至 ${STORE_CAP_G}G (与虚拟内存联动)" \
-    || warn "store 可写层扩容失败 (目标 ${STORE_CAP_G}G), 大拉取期可能空间不足"
+    && info_t "store 可写层扩容至 ${STORE_CAP_G}G (与虚拟内存联动)" "store rw-layer resized to ${STORE_CAP_G}G (scales with virtual memory)" \
+    || warn_t "store 可写层扩容失败 (目标 ${STORE_CAP_G}G), 大拉取期可能空间不足" "store rw-layer resize failed (target ${STORE_CAP_G}G); big fetches may run out of space"
 }
 store_cap_by_virt() {
   # 按当前虚拟内存 (内存 + 已启用 swap) 分档: <8G→4, <16G→8, 否则 16
@@ -313,10 +321,10 @@ if [ "$ROOT_FSTYPE" = "tmpfs" ]; then
   # 根: 分档 —— 低内存补到 4G (构建 TMPDIR 峰值 ~2G + 余量); 高内存继承默认
   if [ "$MEM_MB" -lt 8192 ]; then
     mount -o remount,size=4G / 2>/dev/null \
-      && info "根 tmpfs 扩容至 4G (低内存分档)" \
-      || warn "根 tmpfs 扩容失败, 构建期临时文件可能空间不足"
+      && info_t "根 tmpfs 扩容至 4G (低内存分档)" "root tmpfs resized to 4G (low-RAM tier)" \
+      || warn_t "根 tmpfs 扩容失败, 构建期临时文件可能空间不足" "root tmpfs resize failed; build temp files may run out of space"
   else
-    info "根 tmpfs 保持默认 (50% 内存, 高内存机峰值余量充足)"
+    info_t "根 tmpfs 保持默认 (50% 内存, 高内存机峰值余量充足)" "root tmpfs kept default (50% RAM; ample headroom on big machines)"
   fi
   if mountpoint -q /nix/.rw-store; then
     STORE_CAP_G=$(store_cap_by_virt)
@@ -325,8 +333,8 @@ if [ "$ROOT_FSTYPE" = "tmpfs" ]; then
     # path 条目数远超它, 空间未满即报 "No space left on device" (ENOSPC 实测)。
     # inode 只是内核对象, 1M 上限内存开销可忽略
     mount -o remount,nr_inodes=1048576 /nix/.rw-store 2>/dev/null \
-      && info "store 可写层 inode 扩至 1M (防 ENOSPC)" \
-      || warn "store 可写层 inode 扩容失败, 大量拉取时可能报 No space left on device"
+      && info_t "store 可写层 inode 扩至 1M (防 ENOSPC)" "store rw-layer inodes raised to 1M (ENOSPC guard)" \
+      || warn_t "store 可写层 inode 扩容失败, 大量拉取时可能报 No space left on device" "store inode raise failed; big fetches may hit No-space-left-on-device"
   fi
 fi
 
@@ -349,7 +357,7 @@ if [ -z "${GITHUB_TOKEN:-}" ] && [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] \
   AGE_KEY="$(mktemp)"
   trap 'rm -f "$AGE_KEY"' EXIT   # 派生私钥即焚也覆盖中断: 解密窗口内 Ctrl-C/异常退出同样清掉
   chmod 600 "$AGE_KEY"
-  info "尝试从 secrets.yaml 解密 GitHub token (host key, 超时 10 分钟)..."
+  info_t "尝试从 secrets.yaml 解密 GitHub token (host key, 超时 10 分钟)..." "Trying to decrypt github token from secrets.yaml (host key, 10min timeout)..."
   if ! GITHUB_TOKEN="$(timeout 600 nix --extra-experimental-features "nix-command flakes" \
       shell nixpkgs#sops nixpkgs#ssh-to-age -c sh -c "
       ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key > '$AGE_KEY' 2>/dev/null
@@ -359,7 +367,7 @@ if [ -z "${GITHUB_TOKEN:-}" ] && [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] \
     # 且被 fetcher 缓存/store 毒化 (实测解密/disko 同因 "flake.nix does not
     # exist" 死循环) —— curl 直下 release 二进制 (走代理, --retry) 绕开 nix
     # fetcher, 打破 "解密需工具, 工具需网络" 的死循环
-    info "nix shell 通道未命中, 回退 curl 直下 sops/ssh-to-age 二进制..."
+    info_t "nix shell 通道未命中, 回退 curl 直下 sops/ssh-to-age 二进制..." "nix shell channel missed; falling back to curl-downloaded sops/ssh-to-age binaries..."
     GITHUB_TOKEN=""
     case "$(uname -m)" in aarch64) REL_ARCH=arm64 ;; *) REL_ARCH=amd64 ;; esac
     if mkdir -p /tmp/decrypt-bin \
@@ -377,10 +385,10 @@ if [ -z "${GITHUB_TOKEN:-}" ] && [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] \
     fi
   fi
   if [ -n "$GITHUB_TOKEN" ]; then
-    info "GitHub token 已从 secrets.yaml 解密 (host key 匹配)"
+    info_t "GitHub token 已从 secrets.yaml 解密 (host key 匹配)" "github token decrypted from secrets.yaml (host key matched)"
   else
     GITHUB_TOKEN=""
-    info "secrets.yaml 解密未命中 (全新安装/key 不匹配/拉取超时), 匿名拉取"
+    info_t "secrets.yaml 解密未命中 (全新安装/key 不匹配/拉取超时), 匿名拉取" "secrets.yaml decrypt missed (fresh install/key mismatch/timeout); fetching anonymously"
   fi
   rm -f "$AGE_KEY"
   trap - EXIT   # 私钥已清, 解除 trap 让位后续阶段 (disko 临时文件)
@@ -391,7 +399,7 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
 }access-tokens = github.com=$GITHUB_TOKEN"
   export NIX_CONFIG
   unset GITHUB_TOKEN   # 子进程统一经 NIX_CONFIG 获取, 避免多渠道泄漏
-  info "GitHub token 已启用 (access-tokens)"
+  info_t "GitHub token 已启用 (access-tokens)" "github token enabled (access-tokens)"
 fi
 
 # ---- secrets / host key 预检: 必须在 disko 清盘前通过 ----
@@ -401,28 +409,28 @@ fi
 preflight_secrets() {
   local sec="$SCRIPT_DIR/secrets/secrets.yaml"
   local age_key dec
-  [ -f "$sec" ] || die "缺少 $sec, 无法在清盘前验证 secrets"
+  [ -f "$sec" ] || die_t "缺少 $sec, 无法在清盘前验证 secrets" "missing $sec; cannot verify secrets before wiping"
   [ -f /etc/ssh/ssh_host_ed25519_key ] \
-    || die "缺少 /etc/ssh/ssh_host_ed25519_key; 请先按 README 生成或恢复 host key"
+    || die_t "缺少 /etc/ssh/ssh_host_ed25519_key; 请先按 README 生成或恢复 host key" "missing /etc/ssh/ssh_host_ed25519_key; generate or restore the host key per README first"
 
   age_key="$(mktemp)"
   dec="$(mktemp)"
   chmod 600 "$age_key" "$dec"
-  info "清盘前预检 secrets.yaml (完整 sops 解密, 超时 10 分钟)..."
+  info_t "清盘前预检 secrets.yaml (完整 sops 解密, 超时 10 分钟)..." "Pre-wipe secrets.yaml check (full sops decrypt, 10min timeout)..."
   if ! timeout 600 nix --extra-experimental-features "nix-command flakes" \
       shell nixpkgs#sops nixpkgs#ssh-to-age -c sh -c "
       ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key > '$age_key' 2>/dev/null
       cd /tmp && SOPS_AGE_KEY_FILE='$age_key' sops -d '$sec' > '$dec' 2>/dev/null
     "; then
     rm -f "$age_key" "$dec"
-    die "secrets 预检失败 (host key 不匹配/网络不可用); 已在清盘前中止"
+    die_t "secrets 预检失败 (host key 不匹配/网络不可用); 已在清盘前中止" "secrets preflight FAILED (host key mismatch or network); aborted BEFORE disk wipe"
   fi
 
   for key in main-user-password github-username; do
     val="$(sed -n "s/^${key}:[[:space:]]*//p" "$dec" | head -1 | tr -d '"')"
     if [ -z "$val" ] || [ "${val#<}" != "$val" ]; then
       rm -f "$age_key" "$dec"
-      die "secrets 预检失败: $key 未填写或仍是模板占位值"
+      die_t "secrets 预检失败: $key 未填写或仍是模板占位值" "secrets preflight FAILED: $key is empty or still a template placeholder"
     fi
   done
 
@@ -434,18 +442,18 @@ preflight_secrets() {
       | grep -vE 'YOUR-PROVIDER|REPLACE_ME|<机场' || true
   )"
   if [ -z "$mihomo_urls" ]; then
-    warn "mihomo-subscription-url 未填写/仍是占位值; 首次启动将跳过 mihomo"
+    warn_t "mihomo-subscription-url 未填写/仍是占位值; 首次启动将跳过 mihomo" "mihomo-subscription-url empty/placeholder; first boot will skip mihomo"
   fi
 
   rm -f "$age_key" "$dec"
-  info "secrets 预检通过 (host key 可解密, 关键字段已填写)"
+  info_t "secrets 预检通过 (host key 可解密, 关键字段已填写)" "secrets preflight OK (host key decrypts; key fields filled)"
 }
 preflight_secrets
 
 # ============================================================================
 # 阶段 2: disko 分区 & 格式化 & 挂载
 # ============================================================================
-info "[2/4] 分区: disko 格式化 $DISK 并挂载到 /mnt"
+info_t "[2/4] 分区: disko 格式化 $DISK 并挂载到 /mnt" "[2/4] Partitioning: disko formats $DISK and mounts /mnt"
 
 # ---- 清理残留挂载/swap (幂等: 反复执行/上轮中断后无残留即可直接跑) ----
 # 只关磁盘 swap, 保留阶段 1 创建的 zram (内存 <8G 防编译 OOM) —— 逐个 swapoff
@@ -464,23 +472,23 @@ umount -R /mnt 2>/dev/null || true
 # 用实际设备路径替换 disks.nix 中的占位符
 DISKO_CFG="$SCRIPT_DIR/hosts/${HOST_DIR}/disks.nix"
 if ! grep -q 'DISK_DEVICE_PLACEHOLDER' "$DISKO_CFG"; then
-  die "disks.nix 缺少 DISK_DEVICE_PLACEHOLDER 占位符, 请检查配置"
+  die_t "disks.nix 缺少 DISK_DEVICE_PLACEHOLDER 占位符, 请检查配置" "disks.nix missing DISK_DEVICE_PLACEHOLDER; check the config"
 fi
 # 安装阶段需要生成目标硬件配置; 日常 build 只做 swap/resume 适配。
 # ADAPT_SKIP_RESUME=1: 跳过 resume_offset 探测 —— disko 前新盘未格式化 (root
 # 也探不到), 重装同机时旧盘 label 的值是即将失效的 stale 值; 真实值由下方
 # disko 之后对 /mnt/swap/swapfile 补探注入。
-ADAPT_GENERATE_HARDWARE=1 ADAPT_SKIP_RESUME=1 bash "$SCRIPT_DIR/scripts/adapt-hardware.sh" || die "硬件适配失败"
+ADAPT_GENERATE_HARDWARE=1 ADAPT_SKIP_RESUME=1 bash "$SCRIPT_DIR/scripts/adapt-hardware.sh" || die_t "硬件适配失败" "hardware adaptation failed"
 
 # tmpfs 完整性自愈: 低内存 Live CD 实测文件内容会被静默清零 (shmem 页随 swap
 # 重建丢失), 三个适配相关文件任一为空则从 git 恢复 (boot.nix 恢复占位版,
 # resume_offset 由下方 disko 后补探重新注入); 恢复不了才失败
 for f in "$DISKO_CFG" "hosts/${HOST_DIR}/hardware-configuration.nix" modules/nixos/boot.nix; do
   if [ ! -s "$f" ]; then
-    warn "$f 内容丢失 (tmpfs 页丢失?), 尝试从 git 恢复"
+    warn_t "$f 内容丢失 (tmpfs 页丢失?), 尝试从 git 恢复" "$f lost (tmpfs page drop?); restoring from git"
     git checkout -- "$f" 2>/dev/null || true
-    [ -s "$f" ] || die "$f 为空且 git 恢复失败, 无法继续 —— 请重新获取仓库"
-    info "$f 已从 git 恢复"
+    [ -s "$f" ] || die_t "$f 为空且 git 恢复失败, 无法继续 —— 请重新获取仓库" "$f is empty and git restore failed; cannot continue — re-fetch the repo"
+    info_t "$f 已从 git 恢复" "$f restored from git"
   fi
 done
 # ============================================================================
@@ -499,16 +507,16 @@ if [ "$INSTALL_ENGINE" = auto ]; then
   else
     INSTALL_ENGINE=classic
   fi
-  info "自动选择安装引擎: $INSTALL_ENGINE (RAM=${MEM_MB}M, CPU=${CPU_N}, Live store=${STORE_AVAIL_MB}M)"
+  info_t "自动选择安装引擎: $INSTALL_ENGINE (RAM=${MEM_MB}M, CPU=${CPU_N}, Live store=${STORE_AVAIL_MB}M)" "Auto-selected install engine: $INSTALL_ENGINE (RAM=${MEM_MB}M, CPU=${CPU_N}, live store=${STORE_AVAIL_MB}M)"
 fi
 
 # ============================================================================
 # 新版引擎: disko-install (仅普通工作站; Live 会先构建约 20G 闭包)
 # ============================================================================
 if [ "$INSTALL_ENGINE" = disko ]; then
-  [ "$MEM_MB" -ge 32768 ] || die "INSTALL_ENGINE=disko 在 Live 上需要 >=32G 内存 (当前 ${MEM_MB}M); 当前机器请用 classic"
-  [ "$STORE_AVAIL_MB" -ge 24576 ] || die "INSTALL_ENGINE=disko 需要 >=24G 可写 store (当前 ${STORE_AVAIL_MB}M); 当前机器请用 classic"
-  info "使用 disko-install: 分区 + nixos-install (忽略 resume_offset 精确注入)"
+  [ "$MEM_MB" -ge 32768 ] || die_t "INSTALL_ENGINE=disko 在 Live 上需要 >=32G 内存 (当前 ${MEM_MB}M); 当前机器请用 classic" "INSTALL_ENGINE=disko needs >=32G RAM on Live (have ${MEM_MB}M); use classic instead"
+  [ "$STORE_AVAIL_MB" -ge 24576 ] || die_t "INSTALL_ENGINE=disko 需要 >=24G 可写 store (当前 ${STORE_AVAIL_MB}M); 当前机器请用 classic" "INSTALL_ENGINE=disko needs >=24G writable store (have ${STORE_AVAIL_MB}M); use classic instead"
+  info_t "使用 disko-install: 分区 + nixos-install (忽略 resume_offset 精确注入)" "Using disko-install: partition + install in one (no exact resume_offset injection)"
 
   # 释放残留挂载, 避免 disko-install 的 /mnt 被占用
   umount -R /mnt 2>/dev/null || true
@@ -538,14 +546,14 @@ if [ "$INSTALL_ENGINE" = disko ]; then
   if ! nix --extra-experimental-features "nix-command flakes" \
       run "$SCRIPT_DIR#disko-install" -- "${DISKO_INSTALL_ARGS[@]}"; then
     restore_adapt
-    die "disko-install 失败; 未完成安装, 请检查上方错误"
+    die_t "disko-install 失败; 未完成安装, 请检查上方错误" "disko-install FAILED; install not completed, see errors above"
   fi
 
   # disko-install 不注入当前 swapfile 的 resume_offset; 首启后 build.sh 自动修正
-  warn "disko-install 不精确注入 resume_offset; 首次启动后执行 ./build.sh 修正休眠偏移"
+  warn_t "disko-install 不精确注入 resume_offset; 首次启动后执行 ./build.sh 修正休眠偏移" "disko-install does not inject exact resume_offset; run ./build.sh after first boot to fix hibernation"
   restore_adapt
-  info "安装完成 (disko-install); 目标仓库已包含生成的 hardware-configuration.nix"
-  echo "下一步: reboot"
+  info_t "安装完成 (disko-install); 目标仓库已包含生成的 hardware-configuration.nix" "Install done (disko-install); target repo already has the generated hardware-configuration.nix"
+  t "下一步: reboot" "Next step: reboot"
   exit 0
 fi
 
@@ -585,36 +593,36 @@ disko_run() {
 # 不稳的 SSL eof (实测踩坑), 误导排障方向。
 if ! disko_run; then
   if grep -qiE "No space left on device" "$DISKO_LOG"; then
-    warn "disko 失败: store 空间不足 (容量/inode) —— inode 已扩容, 重试通常通过"
+    warn_t "disko 失败: store 空间不足 (容量/inode) —— inode 已扩容, 重试通常通过" "disko FAILED: store out of space (capacity/inodes) — inodes already raised; a retry usually passes"
   elif grep -qiE "could not download|unable to download|SSL|TLS|timed out|timeout|connection (reset|refused)|failed to fetch|HTTP error|curl \(|flake\.nix' does not exist|narHash" "$DISKO_LOG"; then
-    warn "disko 失败疑似网络异常 (节点不稳/拉取中断/tarball 损坏, 见上方日志)"
+    warn_t "disko 失败疑似网络异常 (节点不稳/拉取中断/tarball 损坏, 见上方日志)" "disko FAILED: likely network (flaky node/aborted fetch/bad tarball; see log above)"
     if [ "${export_use_mihomo:-}" = 1 ]; then
-      warn "  处理: 面板 http://${LAN_IP:-127.0.0.1}:9090/ui 切换节点后重试, 或直接重跑本脚本"
+      warn_t "  处理: 面板 http://${LAN_IP:-127.0.0.1}:9090/ui 切换节点后重试, 或直接重跑本脚本" "  fix: switch node at http://${LAN_IP:-127.0.0.1}:9090/ui and retry, or just rerun"
     else
-      warn "  处理: 检查网络连通性后重试, 或直接重跑本脚本"
+      warn_t "  处理: 检查网络连通性后重试, 或直接重跑本脚本" "  fix: check connectivity and retry, or just rerun"
     fi
-    warn "  自检: curl -m 10 -s -x http://127.0.0.1:7890 -o /dev/null -w '%{http_code}' https://cache.nixos.org/nix-cache-info"
+    warn_t "  自检: curl -m 10 -s -x http://127.0.0.1:7890 -o /dev/null -w '%{http_code}' https://cache.nixos.org/nix-cache-info" "  self-test: curl -m 10 -s -x http://127.0.0.1:7890 -o /dev/null -w '%{http_code}' https://cache.nixos.org/nix-cache-info"
     # fetcher 缓存毒化自愈: 坏 tarball 元数据被缓存后, 命中缓存的重试永不自愈
     rm -f /root/.cache/nix/fetcher-cache-v4.sqlite
   else
-    warn "disko 失败疑似磁盘/挂载问题 (残留占用等, 见上方日志)"
+    warn_t "disko 失败疑似磁盘/挂载问题 (残留占用等, 见上方日志)" "disko FAILED: likely disk/mount issue (stale mounts; see log above)"
   fi
-  warn "  尝试强制清理残留后重试一次..."
+  warn_t "  尝试强制清理残留后重试一次..." "  force-cleaning leftovers and retrying once..."
   swapoff /mnt/swap/swapfile 2>/dev/null || true
   umount -R /mnt 2>/dev/null || true
   umount -R /mnt 2>/dev/null || true
   if ! disko_run; then
     rm -f "$DISKO_LOG"
-    die "安装中止。请按上方分类处理 (网络→切节点重试; 磁盘→reboot 后重跑)。"
+    die_t "安装中止。请按上方分类处理 (网络→切节点重试; 磁盘→reboot 后重跑)。" "Install ABORTED. Handle per the triage above (network: switch node and retry; disk: reboot and rerun)."
   fi
 fi
 rm -f "$DISKO_LOG"
 
-mountpoint -q /mnt     || die "挂载失败: /mnt"
+mountpoint -q /mnt     || die_t "挂载失败: /mnt" "mount check failed: /mnt not mounted"
 # 独立 nix 子卷是本仓库 disks.nix 布局, 其他布局 (单根子卷) 下仅警告不阻断
 # (swapfile 同样走 warn 风格, 保持一致性)
-mountpoint -q /mnt/nix || warn "未检测到 /mnt/nix 独立挂载 (若 disks.nix 无独立 nix 子卷属预期)"
-info "磁盘已分区并挂载到 /mnt (disko)"
+mountpoint -q /mnt/nix || warn_t "未检测到 /mnt/nix 独立挂载 (若 disks.nix 无独立 nix 子卷属预期)" "no separate /mnt/nix mount (expected if disks.nix has no nix subvolume)"
+info_t "磁盘已分区并挂载到 /mnt (disko)" "Disk partitioned and /mnt mounted (disko)"
 
 rm -f "$DISKO_TMP"
 
@@ -625,12 +633,12 @@ rm -f "$DISKO_TMP"
 if [ -f /mnt/swap/swapfile ]; then
   NEW_OFFSET="$(btrfs inspect-internal map-swapfile -r /mnt/swap/swapfile 2>/dev/null || true)"
   if [ -n "$NEW_OFFSET" ] && inject_resume_offset "$NEW_OFFSET"; then
-    info "resume_offset=$NEW_OFFSET 已注入 boot.nix (disko 后补探, 首装真实值)"
+    info_t "resume_offset=$NEW_OFFSET 已注入 boot.nix (disko 后补探, 首装真实值)" "resume_offset=$NEW_OFFSET injected into boot.nix (post-disko probe, real first-install value)"
   else
-    warn "resume_offset 探测/注入失败, boot.nix 保持占位值 —— 首启后 rebuild 一次修正"
+    warn_t "resume_offset 探测/注入失败, boot.nix 保持占位值 —— 首启后 rebuild 一次修正" "resume_offset probe/inject failed; boot.nix keeps placeholder — rebuild once after first boot"
   fi
 else
-  warn "未找到 /mnt/swap/swapfile, 跳过 resume_offset 补探 (首启后 rebuild 修正)"
+  warn_t "未找到 /mnt/swap/swapfile, 跳过 resume_offset 补探 (首启后 rebuild 修正)" "/mnt/swap/swapfile not found; skipping resume_offset probe (rebuild after first boot)"
 fi
 
 # ============================================================================
@@ -640,30 +648,30 @@ fi
 # 此处检查仅作防护: hardware-configuration.nix 必须是 tracked 文件 (仓库模板自带),
 # 若缺失说明适配未生成或仓库不完整。
 if [ ! -d "$SCRIPT_DIR/.git" ]; then
-  die "$SCRIPT_DIR/.git 不存在, 无法继续。请从 git clone 重新获取本仓库。"
+  die_t "$SCRIPT_DIR/.git 不存在, 无法继续。请从 git clone 重新获取本仓库。" "$SCRIPT_DIR/.git missing; cannot continue. Re-fetch the repo via git clone."
 fi
 if ! git -C "$SCRIPT_DIR" ls-files --error-unmatch hosts/${HOST_DIR}/hardware-configuration.nix >/dev/null 2>&1; then
-  die "hardware-configuration.nix 未被 git 跟踪, 无法继续安装"
+  die_t "hardware-configuration.nix 未被 git 跟踪, 无法继续安装" "hardware-configuration.nix not git-tracked; cannot continue"
 fi
-info "硬件配置就绪, nixos-install 将从工作区读取"
+info_t "硬件配置就绪, nixos-install 将从工作区读取" "Hardware config ready; nixos-install reads from the working tree"
 
 # ============================================================================
 # 阶段 3: 启用 swap
 # ============================================================================
-info "[3/4] 启用 swap"
+info_t "[3/4] 启用 swap" "[3/4] Enabling swap"
 SWAPFILE="/mnt/swap/swapfile"
 if [ -f "$SWAPFILE" ]; then
   # 已在内核的 swapfile 重复 swapon 会报 "read swap header failed"/"Device or
   # resource busy" (重跑安装 / 上轮中断后 swapoff 没跑到的残留) —— 先查再挂,
   # 残留 swap 指向的是本轮 disko 前 mkswap 过的旧镜像, 内容已废, 必须先关
   if swapon --show=NAME --noheadings 2>/dev/null | grep -qx "$SWAPFILE"; then
-    warn "swapfile 已在内核 (上轮安装残留), swapoff 后按新镜像重新挂载"
+    warn_t "swapfile 已在内核 (上轮安装残留), swapoff 后按新镜像重新挂载" "swapfile already active (leftover); swapping off, then remounting fresh image"
     swapoff "$SWAPFILE" 2>/dev/null || true
   fi
-  mkswap "$SWAPFILE" >/dev/null 2>&1 && info "swapfile 已重新 mkswap (disko 新建, 保险刷头)" || warn "mkswap 失败, 沿用 disko 生成的镜像"
-  swapon "$SWAPFILE" && info "磁盘 swapfile 已启用" || warn "swapfile 启用失败, 继续安装"
+  if mkswap "$SWAPFILE" >/dev/null 2>&1; then info_t "swapfile 已重新 mkswap (disko 新建, 保险刷头)" "swapfile re-mkswap'd (disko-created; fresh header)"; else warn_t "mkswap 失败, 沿用 disko 生成的镜像" "mkswap failed; keeping disko's image"; fi
+  if swapon "$SWAPFILE"; then info_t "磁盘 swapfile 已启用" "disk swapfile enabled"; else warn_t "swapfile 启用失败, 继续安装" "swapfile enable failed; continuing"; fi
 else
-  warn "swapfile 不存在 ($SWAPFILE), disko 可能未创建, 继续安装"
+  warn_t "swapfile 不存在 ($SWAPFILE), disko 可能未创建, 继续安装" "swapfile missing ($SWAPFILE); disko may not have created it; continuing"
 fi
 # free 的表头随 locale 本地化 (中文为"交换:"), awk '/Swap:/' 匹配失败 → 直接读 meminfo
 info "总 swap: $(awk '/SwapTotal/{print int($2/1024)}' /proc/meminfo)M"
@@ -678,7 +686,7 @@ fi
 # ============================================================================
 # 阶段 4: nixos-install
 # ============================================================================
-info "[4/4] nixos-install: 安装 NixOS (请耐心等待)"
+info_t "[4/4] nixos-install: 安装 NixOS (请耐心等待)" "[4/4] nixos-install: installing NixOS (please wait)"
 # 设置 GOPROXY 使用国内镜像, 避免 proxy.golang.org 超时导致 sops-install-secrets 编译失败
 export GOPROXY="https://goproxy.cn,direct"
 
@@ -696,17 +704,17 @@ rm -f /mnt/etc/NIXOS 2>/dev/null || true
 # key 在首启时被 sshd 复用, 与 secrets 加密公钥保持一致。
 # 重装/换盘场景: 先在 Live CD 上恢复旧 host key 到 /etc/ssh/ 再运行本脚本。
 if [ -f /etc/ssh/ssh_host_ed25519_key ]; then
-  info "固化 SSH host key 到目标系统 (secrets 解密一致性)"
+  info_t "固化 SSH host key 到目标系统 (secrets 解密一致性)" "Baking SSH host keys into target (secrets decrypt consistency)"
   mkdir -p /mnt/etc/ssh
   cp -a /etc/ssh/ssh_host_ed25519_key* /mnt/etc/ssh/ 2>/dev/null \
-    || warn "host key 复制失败, 新系统将重新生成 (需重启后重新初始化 secrets)"
+    || warn_t "host key 复制失败, 新系统将重新生成 (需重启后重新初始化 secrets)" "host key copy failed; new system regenerates (re-init secrets after reboot)"
   # rsa key 一并固化 (若存在), 消除 sops-install-secrets 扫描 rsa 的噪音警告
   cp -a /etc/ssh/ssh_host_rsa_key* /mnt/etc/ssh/ 2>/dev/null || true
   # mldsa44 key 一并固化 (若存在), 避免客户端 known_hosts 记录失效
   cp -a /etc/ssh/ssh_host_mldsa44_ed25519_key* /mnt/etc/ssh/ 2>/dev/null || true
 else
-  warn "Live CD 无 /etc/ssh/ssh_host_ed25519_key (重装/换盘应先恢复旧 key)"
-  warn "安装期 sops 解密将失败; 重启后需按 README 初始化 secrets (host key 公钥 + 模板)"
+  warn_t "Live CD 无 /etc/ssh/ssh_host_ed25519_key (重装/换盘应先恢复旧 key)" "Live CD lacks /etc/ssh/ssh_host_ed25519_key (reinstall/disk-swap should restore the old key first)"
+  warn_t "安装期 sops 解密将失败; 重启后需按 README 初始化 secrets (host key 公钥 + 模板)" "install-time sops decrypt WILL fail; after reboot re-init secrets per README (host pubkey + template)"
 fi
 
 # 最终防线: 任何 0 字节 .nix 都会让 nixos-install 以晦涩语法错失败 (tmpfs
@@ -719,9 +727,10 @@ if [ -n "$EMPTY_NIX" ]; then
     git checkout -- "${f#"$SCRIPT_DIR/"}" 2>/dev/null || true
   done
   EMPTY_NIX=$(find "$SCRIPT_DIR" -name "*.nix" -size 0 2>/dev/null | head -3 || true)
-  [ -z "$EMPTY_NIX" ] || die "以下 .nix 为空且 git 恢复失败, 无法继续:
+  [ -z "$EMPTY_NIX" ] || die_t "以下 .nix 为空且 git 恢复失败, 无法继续:
+$EMPTY_NIX" "These .nix files are empty and git restore failed; cannot continue:
 $EMPTY_NIX"
-  info "检测到空 .nix 文件, 已全部从 git 恢复"
+  info_t "检测到空 .nix 文件, 已全部从 git 恢复" "empty .nix files detected; all restored from git"
 fi
 
 # (systemd-oomd 已在脚本最前统一停用, 此处不再重复处理)
@@ -783,9 +792,9 @@ if retry "预构建系统闭包" nix --extra-experimental-features "nix-command 
     build --store "$NIX_CONN" \
     "path:${SCRIPT_DIR}#nixosConfigurations.${CONFIG_NAME}.config.system.build.toplevel" \
     --no-link --print-out-paths; then
-  info "系统闭包预构建完成, nixos-install 转增量复制 (内存峰值已分离)"
+  info_t "系统闭包预构建完成, nixos-install 转增量复制 (内存峰值已分离)" "System closure pre-built; nixos-install switches to incremental copy (memory peaks separated)"
 else
-  die "系统闭包 $RETRY_N 次构建失败 (低内存环境: 建议增大 VM 内存, 或查看上方错误)"
+  die_t "系统闭包 $RETRY_N 次构建失败 (低内存环境: 建议增大 VM 内存, 或查看上方错误)" "System closure build failed after $RETRY_N attempts (low RAM: raise VM memory; see errors above)"
 fi
 
 # nixos-install: 经上方预热构建, 本段以快速求值 + store 增量复制 + 引导装写
@@ -813,13 +822,13 @@ nixos_install_once() {
   if [ -e /mnt/etc/NIXOS ] \
      || { [ -n "$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null)" ] \
           && [ "$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null)" != "$profile_before" ]; }; then
-    warn "nixos-install 返回非 0，但本轮已生成系统；继续做 bootloader/EFI 硬校验"
+    warn_t "nixos-install 返回非 0，但本轮已生成系统；继续做 bootloader/EFI 硬校验" "nixos-install returned non-zero but a system was generated; proceeding to bootloader/EFI hard checks"
     return 0
   fi
   return 1
 }
 if ! retry "nixos-install" nixos_install_once; then
-  die "nixos-install $RETRY_N 次尝试均失败 (详见上方输出)"
+  die_t "nixos-install $RETRY_N 次尝试均失败 (详见上方输出)" "nixos-install failed after $RETRY_N attempts (see output above)"
 fi
 
 # ---- nixos-install 成功标志强校验 ----
@@ -828,37 +837,37 @@ fi
 # 注意: system profile 是 chroot 内的绝对 symlink (system -> system-N-link ->
 # /nix/store/...), 宿主 (Live CD) 视角必然断链 —— [ -e ] 会对装好的系统误判
 # 失败 (首次安装实测踩坑)。以 readlink 解析 generation 再按 chroot 根实测。
-[ -e /mnt/etc/NIXOS ] || die "/mnt/etc/NIXOS 不存在 —— 目标系统未初始化"
+[ -e /mnt/etc/NIXOS ] || die_t "/mnt/etc/NIXOS 不存在 —— 目标系统未初始化" "/mnt/etc/NIXOS missing — target system not initialized"
 SYSTEM_GEN=$(readlink /mnt/nix/var/nix/profiles/system 2>/dev/null || true)
-[ -n "$SYSTEM_GEN" ] || die "/mnt/nix/var/nix/profiles/system 不存在 —— 系统闭包未生成"
+[ -n "$SYSTEM_GEN" ] || die_t "/mnt/nix/var/nix/profiles/system 不存在 —— 系统闭包未生成" "system profile missing — closure not generated"
 SYSTEM_PATH=$(readlink "/mnt/nix/var/nix/profiles/${SYSTEM_GEN##*/}" 2>/dev/null || true)
 [ -d "/mnt/nix/store/${SYSTEM_PATH##*/}" ] \
-  || die "system generation 目标 (${SYSTEM_PATH:-未知}) 不在 /mnt/nix/store —— 系统闭包未生成"
+  || die_t "system generation 目标 (${SYSTEM_PATH:-未知}) 不在 /mnt/nix/store —— 系统闭包未生成" "system generation target (${SYSTEM_PATH:-unknown}) not in /mnt/nix/store — closure not generated"
 [ -s /mnt/boot/grub/grub.cfg ] \
-  || die "grub.cfg 缺失 (bootloader 阶段未完成), 目标系统无法引导 —— 拒绝报告安装成功"
+  || die_t "grub.cfg 缺失 (bootloader 阶段未完成), 目标系统无法引导 —— 拒绝报告安装成功" "grub.cfg missing (bootloader stage incomplete); target cannot boot — refusing to report success"
 [ -s /mnt/boot/EFI/Boot/BOOTX64.EFI ] \
-  || die "EFI fallback 引导器缺失 (/mnt/boot/EFI/Boot/BOOTX64.EFI), 目标系统可能无法引导"
+  || die_t "EFI fallback 引导器缺失 (/mnt/boot/EFI/Boot/BOOTX64.EFI), 目标系统可能无法引导" "EFI fallback bootloader missing (/mnt/boot/EFI/Boot/BOOTX64.EFI); system may not boot"
 STORE_N=$(ls /mnt/nix/store 2>/dev/null | wc -l)
-[ "$STORE_N" -gt 100 ] || die "store 仅 $STORE_N 条, 安装未真正完成"
-info "nixos-install 完成标志校验通过 (store=$STORE_N 条)"
+[ "$STORE_N" -gt 100 ] || die_t "store 仅 $STORE_N 条, 安装未真正完成" "store has only $STORE_N entries; install did not really complete"
+info_t "nixos-install 完成标志校验通过 (store=$STORE_N 条)" "nixos-install completion checks passed (store=$STORE_N entries)"
 
 # ---- 仓库就位: 复制到目标系统家目录 (日常使用无需再 clone) ----
 # MAIN_USER 已在清盘前预检并解析; 此处直接使用, 避免清盘后才因用户名错误失败。
 # 前缀必须带 /mnt: persist 子卷经 disko 挂在 /mnt/persist, 裸 /persist 是
 # Live CD 自己的 tmpfs —— 写进去重启即焚, cp/chown/完成提示却照常"成功"
 # (首装实测: 装完 ~/code/nixos-config 凭空消失, 2302cea 引入即坏)
-mountpoint -q /mnt/persist || die "persist 子卷未挂载 (/mnt/persist), 仓库无法就位"
+mountpoint -q /mnt/persist || die_t "persist 子卷未挂载 (/mnt/persist), 仓库无法就位" "persist subvolume not mounted (/mnt/persist); cannot place repo"
 DEST="/mnt/persist/home/${MAIN_USER}/code/nixos-config"
 if [ -d "$DEST/.git" ]; then
   # 重装场景: 目标已有仓库 (可能含用户未 push 的改动), 绝不覆盖
-  warn "目标仓库已存在 ($DEST), 保留现有内容未覆盖"
+  warn_t "目标仓库已存在 ($DEST), 保留现有内容未覆盖" "Target repo already exists ($DEST); kept as-is"
 elif [ -e "$DEST" ]; then
   # 中断残留 (如上次 cp -a 半途而死, 缺 .git): 直接 cp 会嵌套成
   # nixos-config/nixos-config 且完成提示指向外层空目录 —— 拒绝并交人工
-  die "$DEST 已存在但缺 .git (疑似上次安装中断残留), 请手工清理后重跑"
+  die_t "$DEST 已存在但缺 .git (疑似上次安装中断残留), 请手工清理后重跑" "$DEST exists without .git (likely aborted-install leftover); clean it up and rerun"
 else
   mkdir -p "$(dirname "$DEST")"
-  cp -a "$SCRIPT_DIR" "$DEST" || die "仓库复制失败 ($DEST), 请检查目标盘空间"
+  cp -a "$SCRIPT_DIR" "$DEST" || die_t "仓库复制失败 ($DEST), 请检查目标盘空间" "repo copy FAILED ($DEST); check target disk space"
   # 复制完整性校验: 源在 tmpfs, 低内存下文件内容可能已被清零 (本会话实测),
   # cp 会连损坏内容一起复制 —— 大小不符的文件提示重启后 git 恢复
   for f in flake.nix flake.lock hosts/default/disks.nix \
@@ -866,8 +875,8 @@ else
     SRC_S=$(stat -c %s "$SCRIPT_DIR/$f" 2>/dev/null || echo 0)
     DST_S=$(stat -c %s "$DEST/$f" 2>/dev/null || echo 0)
     if [ "$SRC_S" != "$DST_S" ] || [ "$DST_S" = 0 ]; then
-      warn "仓库文件 $f 大小异常 (源=$SRC_S 目标=$DST_S)"
-      warn "  重启进新系统后修复: cd ~/code/nixos-config && git checkout -- ."
+      warn_t "仓库文件 $f 大小异常 (源=$SRC_S 目标=$DST_S)" "repo file $f size mismatch (src=$SRC_S dst=$DST_S)"
+      warn_t "  重启进新系统后修复: cd ~/code/nixos-config && git checkout -- ." "  fix after rebooting into the new system: cd ~/code/nixos-config && git checkout -- ."
     fi
   done
   # 属主给目标用户 (uid/gid 从装好系统的 /mnt/etc/passwd 查询)
@@ -875,29 +884,29 @@ else
   G_ID="$(grep "^${MAIN_USER}:" /mnt/etc/passwd 2>/dev/null | cut -d: -f4 || true)"
   if [ -n "$U_ID" ]; then
     chown -R "${U_ID}:${G_ID:-$U_ID}" "/mnt/persist/home/${MAIN_USER}/code"
-    info "仓库已就位: $DEST (属主 ${MAIN_USER})"
+    info_t "仓库已就位: $DEST (属主 ${MAIN_USER})" "Repo placed: $DEST (owner ${MAIN_USER})"
   else
-    warn "未能确定 ${MAIN_USER} 的 uid, 仓库复制在 $DEST (属主 root, 首启后手动 chown)"
+    warn_t "未能确定 ${MAIN_USER} 的 uid, 仓库复制在 $DEST (属主 root, 首启后手动 chown)" "uid of ${MAIN_USER} unknown; repo copied at $DEST (owner root; chown after first boot)"
   fi
 fi
 
 # 安装完成, 还原适配产生的配置改动 (系统已固化, 仓库保持分发模板语义)
 restore_adapt
-info "硬件适配文件已还原 (安装已完成, 仓库保持干净)"
+info_t "硬件适配文件已还原 (安装已完成, 仓库保持干净)" "hardware adaptation files restored (install done; repo stays clean)"
 
 swapoff "$SWAPFILE" 2>/dev/null || true
 swapoff /dev/zram0 2>/dev/null || true
 
-echo ""; info "安装完成!"; echo ""
+echo ""; info_t "安装完成!" "INSTALLATION COMPLETE!"; echo ""
 if [ -f /mnt/etc/ssh/ssh_host_ed25519_key ]; then
-  echo "> SSH host key 已固化到目标系统, 安装期 secrets 解密应已成功。"
+  t "> SSH host key 已固化到目标系统, 安装期 secrets 解密应已成功。" "> SSH host keys baked into target; install-time secrets decrypt should have succeeded."
 else
-  echo "> SSH host key 未固化 (Live CD 上无 host key), 安装期 sops 解密已失败。"
-  echo "   重启后需按 README 初始化 secrets (host key 公钥 + secrets 模板) 再 rebuild。"
+  t "> SSH host key 未固化 (Live CD 上无 host key), 安装期 sops 解密已失败。" "> SSH host key NOT baked (Live CD had none); install-time sops decrypt failed."
+  t "   重启后需按 README 初始化 secrets (host key 公钥 + secrets 模板) 再 rebuild。" "   After reboot, re-init secrets per README (host pubkey + secrets template), then rebuild."
 fi
 echo ""
-echo "下一步:"
+t "下一步:" "Next steps:"
 echo "  reboot"
 echo ""
-echo "重启后: 仓库已自动就位于 ~/code/nixos-config (无需 clone),"
-echo "  确认 /run/secrets 正常解密后: cd ~/code/nixos-config && ./build.sh"
+t "重启后: 仓库已自动就位于 ~/code/nixos-config (无需 clone)," "After reboot: the repo is already at ~/code/nixos-config (no clone needed);"
+t "  确认 /run/secrets 正常解密后: cd ~/code/nixos-config && ./build.sh" "  after confirming /run/secrets decrypts: cd ~/code/nixos-config && ./build.sh"

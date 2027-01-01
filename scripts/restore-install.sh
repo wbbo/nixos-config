@@ -9,6 +9,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$SCRIPT_DIR"
 source "$SCRIPT_DIR/scripts/common.sh"
 
+# VT 控制台提前告知: 中文字形缺失是显示限制, 输出本身完好 (日志/ssh 可读)
+tty_is_vt && warn_t "当前为 VT 控制台 (无中文字体), 中文细节将显示为方块; 关键步骤以英文提示。" \
+  "NOTE: VT console without CJK fonts — Chinese detail lines show as boxes; key steps are printed in English."
+
 BACKUP_KEY="${BACKUP_KEY:-$SCRIPT_DIR/mihomo/backup-key}"
 DISK=""
 INSTALL_PROFILE="headless"
@@ -45,12 +49,12 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --backup-key)
-      [ $# -ge 2 ] || die "--backup-key 需要文件参数"
+      [ $# -ge 2 ] || die_t "--backup-key 需要文件参数" "--backup-key requires a file argument"
       BACKUP_KEY="$2"; shift 2 ;;
     --backup-key=*)
       BACKUP_KEY="${1#--backup-key=}"; shift ;;
     -d|--disk)
-      [ $# -ge 2 ] || die "--disk 需要设备参数"
+      [ $# -ge 2 ] || die_t "--disk 需要设备参数" "--disk requires a device argument"
       DISK="$2"; shift 2 ;;
     --disk=*)
       DISK="${1#--disk=}"; shift ;;
@@ -65,16 +69,16 @@ while [ $# -gt 0 ]; do
     --)
       shift; break ;;
     *)
-      die "未知参数: $1（使用 --help 查看用法）" ;;
+      die_t "未知参数: $1（使用 --help 查看用法）" "unknown argument: $1 (see --help)" ;;
   esac
 done
 
-[ "$(id -u)" -eq 0 ] || die "请使用 sudo 运行"
+[ "$(id -u)" -eq 0 ] || die_t "请使用 sudo 运行" "run with sudo"
 
 BACKUP_KEY="$(readlink -f "$BACKUP_KEY")"
-[ -f "$BACKUP_KEY" ] || die "备份私钥不存在: $BACKUP_KEY（先运行 mihomo/key.sh）"
-[ -r "$BACKUP_KEY" ] || die "备份私钥不可读: $BACKUP_KEY"
-[ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] || die "仓库缺少 secrets/secrets.yaml"
+[ -f "$BACKUP_KEY" ] || die_t "备份私钥不存在: $BACKUP_KEY（先运行 mihomo/key.sh）" "backup private key not found: $BACKUP_KEY (run mihomo/key.sh first)"
+[ -r "$BACKUP_KEY" ] || die_t "备份私钥不可读: $BACKUP_KEY" "backup private key unreadable: $BACKUP_KEY"
+[ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] || die_t "仓库缺少 secrets/secrets.yaml" "repo lacks secrets/secrets.yaml"
 
 # host key 由仓库 secrets/secrets.yaml 恢复；备份私钥不保存明文 host key。
 # 三类 host key 都会进入客户端 known_hosts，不能只恢复其中一部分。
@@ -102,21 +106,21 @@ extract_host_keys() {
     ' _ "$outdir" "$BACKUP_KEY" "$SCRIPT_DIR/.sops.yaml" "$SCRIPT_DIR/secrets/secrets.yaml"
   local f
   for f in "${HOST_KEY_FILES[@]}" "${HOST_PUB_FILES[@]}"; do
-    [ -s "$outdir/$f" ] || die "解密后缺少 host key: $f"
+    [ -s "$outdir/$f" ] || die_t "解密后缺少 host key: $f" "host key missing after decrypt: $f"
   done
 }
 
-info "使用备份私钥: $BACKUP_KEY"
+info_t "使用备份私钥: $BACKUP_KEY" "Using backup private key: $BACKUP_KEY"
 if [ ! -s "$SCRIPT_DIR/.sops.yaml" ]; then
-  die "仓库缺少 .sops.yaml"
+  die_t "仓库缺少 .sops.yaml" "repo lacks .sops.yaml"
 fi
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
   CHECK_DIR="$(mktemp -d)"
   trap 'rm -rf "$CHECK_DIR"' EXIT
   extract_host_keys "$CHECK_DIR"
-  info "host key 解密校验通过"
-  info "校验通过；--check-only 不修改 /etc/ssh，不执行安装"
+  info_t "host key 解密校验通过" "host key decrypt check passed"
+  info_t "校验通过；--check-only 不修改 /etc/ssh，不执行安装" "check passed; --check-only touches neither /etc/ssh nor installs"
   exit 0
 fi
 
@@ -124,25 +128,25 @@ fi
 # 再被 install.sh 拒绝。
 if [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" != "tmpfs" ] \
    && [ ! -d /nix/.ro-store ]; then
-  die "非 Live ISO：install.sh 会拒绝执行；--check-only 可单独校验备份私钥"
+  die_t "非 Live ISO：install.sh 会拒绝执行；--check-only 可单独校验备份私钥" "not a Live ISO: install.sh would refuse; use --check-only to verify the key alone"
 fi
 
-[ -n "$DISK" ] || die "缺少 --disk 参数"
-[ -b "$DISK" ] || die "目标磁盘不是块设备: $DISK"
+[ -n "$DISK" ] || die_t "缺少 --disk 参数" "--disk is required"
+[ -b "$DISK" ] || die_t "目标磁盘不是块设备: $DISK" "target disk is not a block device: $DISK"
 
 LOCAL_DEST="$SCRIPT_DIR/hosts/$(host_dir)/local.nix"
-[ -f "$LOCAL_DEST" ] || die "仓库缺少 $LOCAL_DEST；请先从 hosts/default/local.nix.example 复制并修改"
+[ -f "$LOCAL_DEST" ] || die_t "仓库缺少 $LOCAL_DEST；请先从 hosts/default/local.nix.example 复制并修改" "repo lacks $LOCAL_DEST; copy hosts/default/local.nix.example first"
 
-info "目标磁盘: $DISK"
-info "安装 profile: $INSTALL_PROFILE"
-info "将恢复 host key:"
+info_t "目标磁盘: $DISK" "Target disk: $DISK"
+info_t "安装 profile: $INSTALL_PROFILE" "Install profile: $INSTALL_PROFILE"
+info_t "将恢复 host key:" "Will restore host keys:"
 for key in "${HOST_KEY_FILES[@]}"; do
   printf '  %s\n' "$key"
 done
-printf '将使用 %s\n' "$LOCAL_DEST"
-printf '输入 RESTORE 继续，其他任意输入取消: '
+if tty_is_vt; then printf 'Will use %s\n' "$LOCAL_DEST"; else printf '将使用 %s\n' "$LOCAL_DEST"; fi
+if tty_is_vt; then printf 'Type RESTORE to continue, anything else cancels: '; else printf '输入 RESTORE 继续，其他任意输入取消: '; fi
 if ! read -r confirm || [ "$confirm" != "RESTORE" ]; then
-  info "已取消"
+  info_t "已取消" "Cancelled"
   exit 0
 fi
 
@@ -152,7 +156,7 @@ if compgen -G "/etc/ssh/ssh_host_*" >/dev/null; then
   KEY_BACKUP="/root/restore-install-ssh-$(date +%Y%m%d-%H%M%S)"
   install -d -m700 "$KEY_BACKUP"
   cp -a /etc/ssh/ssh_host_* "$KEY_BACKUP"/
-  warn "现有 SSH host key 已备份到 $KEY_BACKUP"
+  warn_t "现有 SSH host key 已备份到 $KEY_BACKUP" "Existing SSH host keys backed up to $KEY_BACKUP"
 fi
 
 INSTALL_SUCCEEDED=0
@@ -178,7 +182,7 @@ rollback_restore() {
 cleanup_on_exit() {
   local rc=$?
   if [ "$INSTALL_SUCCEEDED" -ne 1 ]; then
-    warn "安装未成功，恢复 Live 环境中的 host key"
+    warn_t "安装未成功，恢复 Live 环境中的 host key" "install failed; restoring the Live env's previous host keys"
     rollback_restore
   fi
   [ -z "$HOST_TMP" ] || rm -rf "$HOST_TMP"
@@ -186,7 +190,7 @@ cleanup_on_exit() {
 }
 trap cleanup_on_exit EXIT
 
-info "从仓库 secrets/secrets.yaml 解密 SSH host key"
+info_t "从仓库 secrets/secrets.yaml 解密 SSH host key" "Decrypting SSH host keys from repo secrets/secrets.yaml"
 install -d -m700 /etc/ssh
 HOST_TMP="$(mktemp -d)"
 extract_host_keys "$HOST_TMP"
@@ -197,9 +201,9 @@ for base in "${HOST_PUB_FILES[@]}"; do
   install -m644 -o root -g root "$HOST_TMP/$base" "/etc/ssh/$base"
 done
 
-info "使用 $LOCAL_DEST"
+info_t "使用 $LOCAL_DEST" "Using $LOCAL_DEST"
 
-info "开始安装: profile=$INSTALL_PROFILE disk=$DISK"
+info_t "开始安装: profile=$INSTALL_PROFILE disk=$DISK" "Starting install: profile=$INSTALL_PROFILE disk=$DISK"
 set +e
 "$SCRIPT_DIR/build.sh" -d "$DISK" "--$INSTALL_PROFILE"
 INSTALL_RC=$?
@@ -207,8 +211,8 @@ set -e
 
 if [ "$INSTALL_RC" -eq 0 ]; then
   INSTALL_SUCCEEDED=1
-  info "build.sh 成功退出"
+  info_t "build.sh 成功退出" "build.sh exited successfully"
 else
-  warn "build.sh 失败，退出码: $INSTALL_RC"
+  warn_t "build.sh 失败，退出码: $INSTALL_RC" "build.sh FAILED, exit code: $INSTALL_RC"
 fi
 exit "$INSTALL_RC"

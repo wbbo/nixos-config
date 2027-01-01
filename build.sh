@@ -74,25 +74,27 @@ for _arg in "$@"; do
   esac
 done
 if [ "$HAS_BACKUP_KEY" = 1 ] && ! is_live; then
-  die "--backup-key 仅在 Live ISO 安装时生效。同身份重装请在 Live 环境运行:
+  die_t "--backup-key 仅在 Live ISO 安装时生效。同身份重装请在 Live 环境运行:
   ${0##*/} --backup-key <文件> -d <磁盘> [--desktop]
-已装系统校验备份可用: bash scripts/restore-install.sh --backup-key <文件> --check-only"
+已装系统校验备份可用: bash scripts/restore-install.sh --backup-key <文件> --check-only" "--backup-key only works during Live ISO install. For same-identity reinstall, run in the Live env:
+  ${0##*/} --backup-key <file> -d <disk> [--desktop]
+Verify on an installed system: bash scripts/restore-install.sh --backup-key <file> --check-only"
 fi
 
 # build.sh 需要 root: 非 root 直接 re-exec sudo, 避免先做 adapt 再在最后的
 # nixos-rebuild 处因无 TTY/无 sudo 缓存失败。
 if [ "$(id -u)" != 0 ]; then
-  info "build.sh 需要 root, 通过 sudo 重新执行..."
+  info_t "build.sh 需要 root, 通过 sudo 重新执行..." "build.sh needs root; re-executing via sudo..."
   exec sudo -- "$0" "$@"
 fi
 
 # ---- 环境感知分流: Live CD → 安装流程 ----
 if is_live; then
   if [ "$HAS_BACKUP_KEY" = 1 ]; then
-    info "检测到 Live CD 环境 + --backup-key, 转入同身份恢复安装流程 (restore-install.sh)"
+    info_t "检测到 Live CD 环境 + --backup-key, 转入同身份恢复安装流程 (restore-install.sh)" "Live CD + --backup-key detected; switching to same-identity restore install (restore-install.sh)"
     exec "$SCRIPT_DIR/scripts/restore-install.sh" "$@"
   fi
-  info "检测到 Live CD 环境, 转入全新安装流程 (install.sh)"
+  info_t "检测到 Live CD 环境, 转入全新安装流程 (install.sh)" "Live CD detected; switching to fresh install (install.sh)"
   exec "$SCRIPT_DIR/scripts/install.sh" "$@"
 fi
 
@@ -100,7 +102,7 @@ fi
 # users.users.<mainUser> 从配置中消失，重建后现有普通用户会被删除。
 LOCAL_NIX="$SCRIPT_DIR/hosts/default/local.nix"
 if [ ! -f "$LOCAL_NIX" ]; then
-  die "缺少 $LOCAL_NIX：可从 hosts/default/local.nix.example 复制并修改，或从备份恢复；拒绝使用默认 mainUser，以免删除现有用户"
+  die_t "缺少 $LOCAL_NIX：可从 hosts/default/local.nix.example 复制并修改，或从备份恢复；拒绝使用默认 mainUser，以免删除现有用户" "missing $LOCAL_NIX: copy from hosts/default/local.nix.example or restore from backup; refusing default mainUser (it would delete existing users)"
 fi
 
 # ---- 已装系统: 解析 build 参数 (profile 无状态: 默认 headless, 只有 --desktop 需明确指定) ----
@@ -117,7 +119,7 @@ case "$INSTALL_PROFILE" in
   desktop) CONFIG_NAME="$(host_name)" ;;
   headless) CONFIG_NAME="$(host_name)-headless" ;;
 esac
-info "构建 profile: $INSTALL_PROFILE (flake path:${SCRIPT_DIR}#${CONFIG_NAME})"
+info_t "构建 profile: $INSTALL_PROFILE (flake path:${SCRIPT_DIR}#${CONFIG_NAME})" "Build profile: $INSTALL_PROFILE (flake path:${SCRIPT_DIR}#${CONFIG_NAME})"
 
 # 预热 sudo 缓存: adapt-hardware.sh 的 resume_offset 探测需 root 挂载 @swap,
 # 提前在此输入密码 (build 本就要密码), 探测走 sudo -n 免密; 无 tty 时
@@ -144,7 +146,7 @@ if [ -f "$SWAP_FILE" ]; then
   SWAP_ACTIVE=0
   swapon --show=NAME --noheadings 2>/dev/null | grep -qx "$SWAP_FILE" && SWAP_ACTIVE=1
   if [ "${SWAP_ACT_G:-0}" -lt "$TARGET_SWAP_G" ]; then
-    warn "swapfile ${SWAP_ACT_G}G < 内存等大 ${TARGET_SWAP_G}G: 休眠将失效, 尝试自动重建"
+    warn_t "swapfile ${SWAP_ACT_G}G < 内存等大 ${TARGET_SWAP_G}G: 休眠将失效, 尝试自动重建" "swapfile ${SWAP_ACT_G}G < RAM-size ${TARGET_SWAP_G}G: hibernation breaks; auto-rebuilding"
     SWAP_USED_M=$(swapon --show=USED --bytes --noheadings 2>/dev/null \
       | awk '{s+=$1} END{printf "%d", s/1024/1024}')
     # 可用内存直接读 /proc/meminfo MemAvailable: free 的表头随 locale 本地化
@@ -160,21 +162,21 @@ if [ -f "$SWAP_FILE" ]; then
          && sudo btrfs filesystem mkswapfile --size "${TARGET_SWAP_G}G" "$SWAP_FILE" \
          && sudo chmod 600 "$SWAP_FILE" \
          && sudo swapon "$SWAP_FILE"; then
-        info "swapfile 已重建: ${SWAP_ACT_G}G → ${TARGET_SWAP_G}G (resume_offset 由本轮适配探测修正)"
+        info_t "swapfile 已重建: ${SWAP_ACT_G}G → ${TARGET_SWAP_G}G (resume_offset 由本轮适配探测修正)" "swapfile rebuilt: ${SWAP_ACT_G}G -> ${TARGET_SWAP_G}G (resume_offset fixed by this adapt pass)"
       else
         # 清残骸: 残留完整大小文件会落入下方"达标未激活"分支之外被永久无视
         sudo rm -f "$SWAP_FILE" 2>/dev/null || true
-        warn "swapfile 自动重建失败, 请人工处理 (swapoff → btrfs filesystem mkswapfile → swapon)"
+        warn_t "swapfile 自动重建失败, 请人工处理 (swapoff → btrfs filesystem mkswapfile → swapon)" "auto-rebuild failed; fix manually (swapoff -> btrfs filesystem mkswapfile -> swapon)"
       fi
     else
-      warn "swap 使用量高 (${SWAP_USED_M}M ≥ 可用内存 ${FREE_M}M), 跳过自动重建, 请人工处理"
+      warn_t "swap 使用量高 (${SWAP_USED_M}M ≥ 可用内存 ${FREE_M}M), 跳过自动重建, 请人工处理" "swap usage high (${SWAP_USED_M}M >= free RAM ${FREE_M}M); skipping rebuild, fix manually"
     fi
   elif [ "$SWAP_ACTIVE" = 0 ]; then
     # 大小达标但未激活: 补激活一次 (可能是漏挂载); 失败即残骸/损坏, 人工重建
     if sudo swapon "$SWAP_FILE" 2>/dev/null; then
-      info "swapfile ${SWAP_ACT_G}G 达标但此前未激活, 已重新挂载"
+      info_t "swapfile ${SWAP_ACT_G}G 达标但此前未激活, 已重新挂载" "swapfile ${SWAP_ACT_G}G sized OK but inactive; re-mounted"
     else
-      warn "swapfile ${SWAP_ACT_G}G 无法激活 (失败残骸/损坏), 请人工处理: rm $SWAP_FILE 后 btrfs filesystem mkswapfile --size ${TARGET_SWAP_G}G $SWAP_FILE"
+      warn_t "swapfile ${SWAP_ACT_G}G 无法激活 (失败残骸/损坏), 请人工处理: rm $SWAP_FILE 后 btrfs filesystem mkswapfile --size ${TARGET_SWAP_G}G $SWAP_FILE" "swapfile ${SWAP_ACT_G}G cannot activate (broken remnant); fix manually: rm $SWAP_FILE then btrfs filesystem mkswapfile --size ${TARGET_SWAP_G}G $SWAP_FILE"
     fi
   elif [ "${SWAP_ACT_G:-0}" -gt "$TARGET_SWAP_G" ]; then
     # 收缩方向: 安全前提 = 磁盘 swap 用量为 0 (swapoff 无内容回灌, 零 OOM
@@ -188,14 +190,14 @@ if [ -f "$SWAP_FILE" ]; then
          && sudo btrfs filesystem mkswapfile --size "${TARGET_SWAP_G}G" "$SWAP_FILE" \
          && sudo chmod 600 "$SWAP_FILE" \
          && sudo swapon "$SWAP_FILE"; then
-        info "swapfile 已收缩: ${SWAP_ACT_G}G → ${TARGET_SWAP_G}G (用量 0, resume_offset 由本轮适配探测修正)"
+        info_t "swapfile 已收缩: ${SWAP_ACT_G}G → ${TARGET_SWAP_G}G (用量 0, resume_offset 由本轮适配探测修正)" "swapfile shrunk: ${SWAP_ACT_G}G -> ${TARGET_SWAP_G}G (usage 0; resume_offset fixed by this adapt pass)"
       else
         # 清残骸: rm 失败的半重建文件会在下轮落入无关分支被永久无视
         sudo swapon "$SWAP_FILE" 2>/dev/null || true
-        warn "swapfile 自动收缩失败 (已尝试重新挂载原文件), 请人工处理"
+        warn_t "swapfile 自动收缩失败 (已尝试重新挂载原文件), 请人工处理" "auto-shrink failed (re-mounted the original); fix manually"
       fi
     else
-      info "swapfile ${SWAP_ACT_G}G > 内存等大 ${TARGET_SWAP_G}G: 无影响 (休眠约束满足)"
+      info_t "swapfile ${SWAP_ACT_G}G > 内存等大 ${TARGET_SWAP_G}G: 无影响 (休眠约束满足)" "swapfile ${SWAP_ACT_G}G > RAM-size ${TARGET_SWAP_G}G: no impact (hibernation constraint met)"
       if [ "$SWAP_ACTIVE" = 1 ]; then
         info "  需回收磁盘可人工收缩 (swap 使用中 ${SWAP_FILE_USED_KB:-?}KB, 自动收缩有回灌 OOM 风险):"
       else
@@ -214,7 +216,7 @@ fi
 # 直到下一次构建成功才被顺手还原)。
 restore_adapt_and_report() {
   restore_adapt
-  info "硬件适配文件已还原 (系统已固化, 仓库保持干净)"
+  info_t "硬件适配文件已还原 (系统已固化, 仓库保持干净)" "hardware adaptation files restored (system baked; repo stays clean)"
 }
 trap restore_adapt_and_report EXIT
 

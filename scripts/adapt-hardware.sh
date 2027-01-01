@@ -44,7 +44,7 @@ adapt_backup
 # hostPlatform，不能自动增加 ARM 的 flake output，因此非 x86_64 直接失败。
 HOST_PLATFORM="$(nix-instantiate --eval --raw --expr 'builtins.currentSystem' 2>/dev/null)"
 if [ "$HOST_PLATFORM" != "x86_64-linux" ]; then
-  die "当前 flake.nix 仅支持 x86_64-linux (hostPlatform=${HOST_PLATFORM:-未知}); ARM 需先增加 aarch64-linux 的 nixosConfigurations 与硬件配置"
+  die_t "当前 flake.nix 仅支持 x86_64-linux (hostPlatform=${HOST_PLATFORM:-未知}); ARM 需先增加 aarch64-linux 的 nixosConfigurations 与硬件配置" "flake.nix supports x86_64-linux only (hostPlatform=${HOST_PLATFORM:-unknown}); ARM needs its own nixosConfigurations + hardware config"
 fi
 
 # ---- 2. swapfile 大小: 与内存等大 (上取整) —— 休眠要求 swap ≥ 内存 ----
@@ -97,11 +97,11 @@ if [ -f "$HW_NIX" ]; then
     KERNEL_MODS='  boot.kernelModules = [ ];'
   fi
   if [ -z "$INITRD_MODS" ]; then
-    warn "无法从 hardware-configuration.nix 提取内核模块, 使用最小默认值"
+    warn_t "无法从 hardware-configuration.nix 提取内核模块, 使用最小默认值" "could not extract kernel modules from hardware-configuration.nix; using minimal defaults"
     INITRD_MODS='"xhci_pci" "ahci" "nvme" "usbhid" "sd_mod" "sr_mod"'
   fi
 else
-  warn "nixos-generate-config 失败, 使用最小默认硬件检测"
+  warn_t "nixos-generate-config 失败, 使用最小默认硬件检测" "nixos-generate-config failed; using minimal hardware detection"
   INITRD_MODS='"xhci_pci" "ahci" "nvme" "usbhid" "sd_mod" "sr_mod"'
   INITRD_KMODS='  boot.initrd.kernelModules = [ ];'
   KERNEL_MODS='  boot.kernelModules = [ ];'
@@ -128,7 +128,7 @@ ${KERNEL_MODS}
 }
 HWEOF
 else
-  info "使用仓库中的静态 hardware-configuration.nix (仅 install.sh 生成硬件配置)"
+  info_t "使用仓库中的静态 hardware-configuration.nix (仅 install.sh 生成硬件配置)" "using the repo's static hardware-configuration.nix (only install.sh generates hardware config)"
 fi
 
 # ---- 6. 重写 disks.nix swapfile 大小 (与 hardware-configuration.nix 同理: 每次适配覆盖) ----
@@ -136,7 +136,7 @@ fi
 if grep -q 'swap\.swapfile\.size' "$DISKO_CFG"; then
   sed_replace "s|swap\.swapfile\.size = \"[^\"]*\"|swap.swapfile.size = \"${SWAP_SIZE_G}G\"|" "$DISKO_CFG"
 else
-  warn "disks.nix 未找到 swap.swapfile.size, 保持现有值"
+  warn_t "disks.nix 未找到 swap.swapfile.size, 保持现有值" "disks.nix has no swap.swapfile.size; keeping current value"
 fi
 
 # ---- 8. resume_offset: btrfs swapfile 物理偏移 (内核唤醒侧只认 cmdline) ----
@@ -172,24 +172,24 @@ probe_resume_offset() {
 }
 RESUME_OFFSET=""
 if [ "${ADAPT_SKIP_RESUME:-0}" = 1 ]; then
-  info "跳过 resume_offset 探测 (安装场景 disko 前无有效值, disko 后由 install.sh 补探)"
+  info_t "跳过 resume_offset 探测 (安装场景 disko 前无有效值, disko 后由 install.sh 补探)" "skipping resume_offset probe (install: nothing valid before disko; install.sh probes after)"
 elif [ "$(id -u)" = 0 ]; then
   RESUME_OFFSET="$(probe_resume_offset || true)"
-  [ -n "$RESUME_OFFSET" ] || warn "root 下探测失败 (无 by-label/nixos 设备, 或 @swap 挂载/读取失败), 保留 boot.nix 现有值"
+  [ -n "$RESUME_OFFSET" ] || warn_t "root 下探测失败 (无 by-label/nixos 设备, 或 @swap 挂载/读取失败), 保留 boot.nix 现有值" "probe as root failed (no by-label/nixos device, or @swap mount/read); keeping boot.nix as-is"
 elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
   # sudo bash 不继承源脚本函数, declare -f 序列化传入; || true: 探测失败
   # 只算"未探测", 绝不能携非零退出撞上 set -e 炸掉适配
   RESUME_OFFSET="$(sudo bash -c "$(declare -f probe_resume_offset); probe_resume_offset" || true)"
-  [ -n "$RESUME_OFFSET" ] || warn "sudo 下探测失败 (@swap 挂载/读取失败), 保留 boot.nix 现有值"
+  [ -n "$RESUME_OFFSET" ] || warn_t "sudo 下探测失败 (@swap 挂载/读取失败), 保留 boot.nix 现有值" "probe under sudo failed (@swap mount/read); keeping boot.nix as-is"
 else
-  warn "非 root 且 sudo 无缓存, 跳过 resume_offset 探测, 保留 boot.nix 现有值 —— 休眠唤醒依赖 hibernate-now 运行时告警"
+  warn_t "非 root 且 sudo 无缓存, 跳过 resume_offset 探测, 保留 boot.nix 现有值 —— 休眠唤醒依赖 hibernate-now 运行时告警" "not root and no cached sudo creds; skipping resume_offset probe — hibernation relies on hibernate-now runtime warning"
 fi
 if [ -n "$RESUME_OFFSET" ]; then
   inject_resume_offset "$RESUME_OFFSET"
-  info "resume_offset=${RESUME_OFFSET} 已注入 boot.nix (构建期临时状态, 构建后还原)"
+  info_t "resume_offset=${RESUME_OFFSET} 已注入 boot.nix (构建期临时状态, 构建后还原)" "resume_offset=${RESUME_OFFSET} injected into boot.nix (build-time temp state; restored after build)"
 fi
 
 # ---- 9. path fetcher (path:) 直接读工作区，包含未跟踪的 local.nix；
 # git+file flake 只读取 tracked 文件，因此 build/install 使用 path: 引用。----
 
-info "硬件适配完成: hostPlatform=${HOST_PLATFORM:-?}, swapfile=${SWAP_SIZE_G}G, resume_offset=${RESUME_OFFSET:-未探测} (构建期临时状态, 构建后还原)"
+info_t "硬件适配完成: hostPlatform=${HOST_PLATFORM:-?}, swapfile=${SWAP_SIZE_G}G, resume_offset=${RESUME_OFFSET:-未探测} (构建期临时状态, 构建后还原)" "hardware adaptation done: hostPlatform=${HOST_PLATFORM:-?}, swapfile=${SWAP_SIZE_G}G, resume_offset=${RESUME_OFFSET:-unprobed} (build-time temp state; restored after build)"
