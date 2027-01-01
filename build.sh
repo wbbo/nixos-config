@@ -15,7 +15,38 @@ cd "$SCRIPT_DIR"
 source "$SCRIPT_DIR/scripts/common.sh"
 
 help() {
-  cat >&2 <<EOF
+  # VT 控制台无 CJK 字形, 帮助整块切英文; 其余 (ssh/图形终端/管道) 中文
+  if tty_is_vt; then
+    cat >&2 <<EOF
+  NixOS unified entry — environment-aware: Live CD install / installed-system daily rebuild
+
+Usage (pick per runtime):
+  # Live CD fresh install (needs root; args go to install.sh)
+  ${0##*/} -d /dev/xxx
+  # Live CD same-identity restore install (via restore-install.sh: restores host key/local.nix)
+  ${0##*/} -d /dev/xxx --backup-key /path/to/backup-key
+  # Installed-system daily rebuild (extra args passed through to nixos-rebuild)
+  ${0##*/} [extra nixos-rebuild args...]
+
+  Install/switch profile (default headless; only --desktop needs to be explicit):
+  ${0##*/} --desktop        install/switch to desktop
+
+Environment detection:
+  Live CD (tmpfs root)       -> fresh install via install.sh
+  Installed system (disk root) -> swap/resume adapt + nixos-rebuild switch (daily updates)
+
+Options:
+  -d, --disk <device>        target disk (Live install mode only, required)
+  --backup-key <file>        backup private key (Live install mode only; goes to restore-install.sh.
+                             On an installed system it errors out with guidance)
+  --desktop                  install/switch to the desktop profile (default headless)
+  -h, --help                 show this help
+
+Note: the full-disk confirm requires typing the full device path or YES;
+      confirm the target disk manually before unattended installs.
+EOF
+  else
+    cat >&2 <<EOF
   NixOS 统一入口 —— 环境感知: Live CD 安装 / 已装系统日常重建
 
 用法 (环境感知, 按运行环境二选一):
@@ -44,6 +75,7 @@ help() {
       无人值守安装前请先人工确认目标盘或清盘。
 日常重建参数 (如 --build-host ...) 经透传生效。
 EOF
+  fi
   exit "${1:-0}"
 }
 

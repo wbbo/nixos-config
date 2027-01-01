@@ -12,15 +12,15 @@ cd "$SCRIPT_DIR"
 source "$SCRIPT_DIR/scripts/common.sh"
 
 # VT 控制台提前告知: 中文字形缺失是显示限制, 输出本身完好 (日志/ssh 可读)
-tty_is_vt && warn_t "当前为 VT 控制台 (无中文字体), 中文细节将显示为方块; 关键步骤以英文提示。" \
-  "NOTE: VT console without CJK fonts — Chinese detail lines show as boxes; key steps are printed in English."
+tty_is_vt && warn_t "当前为 VT 控制台 (无中文字体): 输出已切英文; 需要中文请先运行 bash scripts/vt-cjk.sh (fbterm + 中文字体)。" \
+  "NOTE: VT console without CJK fonts — output switched to English. For Chinese, run: bash scripts/vt-cjk.sh (fbterm + CJK font) first."
 
 SCRIPT_NAME="$(basename "$0")"
 
 DISK=""
 # auto: 按 Live 实际资源选择; classic: 强制低内存安装器; disko: 强制 disko-install
 INSTALL_ENGINE="${INSTALL_ENGINE:-auto}"
-case "$INSTALL_ENGINE" in auto|classic|disko) ;; *) echo "INSTALL_ENGINE 须为 auto/classic/disko" >&2; exit 1 ;; esac
+case "$INSTALL_ENGINE" in auto|classic|disko) ;; *) t "INSTALL_ENGINE 须为 auto/classic/disko" "INSTALL_ENGINE must be auto/classic/disko" >&2; exit 1 ;; esac
 
 # 主机名/主机目录自动从 flake.nix 读取 (networking.hostName 可在 local.nix 覆盖;
 # 解析逻辑见 scripts/common.sh 的 host_name/host_dir)
@@ -33,15 +33,15 @@ INSTALL_PROFILE="${INSTALL_PROFILE:-headless}"
 # mainUser / local.nix 预检必须在 disko 清盘之前完成:
 # 旧流程在 nixos-install 之后才解析, 配错用户名会在已经清盘后才失败。
 LOCAL_NIX="hosts/${HOST_DIR}/local.nix"
-[ -f "$LOCAL_NIX" ] || die "缺少 $LOCAL_NIX (请先按 README 配置 mainUser)"
+[ -f "$LOCAL_NIX" ] || die_t "缺少 $LOCAL_NIX (请先按 README 配置 mainUser)" "missing $LOCAL_NIX (configure mainUser in it per README first)"
 MAIN_USER="$(grep -oP 'mainUser[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?"\K[^"]+' "$LOCAL_NIX" 2>/dev/null | head -1 || true)"
-[ -n "$MAIN_USER" ] || die "无法从 $LOCAL_NIX 解析 mainUser, 拒绝继续"
+[ -n "$MAIN_USER" ] || die_t "无法从 $LOCAL_NIX 解析 mainUser, 拒绝继续" "cannot parse mainUser from $LOCAL_NIX; refusing to continue"
 case "$MAIN_USER" in
-  root|*[!a-z0-9_-]*) die "mainUser 非法: $MAIN_USER (仅允许小写字母/数字/_/-)" ;;
+  root|*[!a-z0-9_-]*) die_t "mainUser 非法: $MAIN_USER (仅允许小写字母/数字/_/-)" "invalid mainUser: $MAIN_USER (lowercase letters/digits/_/- only)" ;;
 esac
 
 if ! TEMP=$(getopt -o d:h --long disk:,help,desktop,headless -n "$SCRIPT_NAME" -- "$@"); then
-  echo "参数解析错误" >&2; exit 1
+  t "参数解析错误" "argument parse error" >&2; exit 1
 fi
 eval set -- "$TEMP"
 
@@ -52,14 +52,14 @@ while true; do
     --headless) INSTALL_PROFILE=headless; shift ;;
     -h|--help) exit 0 ;;   # 帮助职责在统一入口 build.sh -h, 此处静默退出
     --) shift; break ;;
-    *) echo "未知选项: $1" >&2; exit 1 ;;
+    *) t "未知选项: $1" "unknown option: $1" >&2; exit 1 ;;
   esac
 done
 
 case "$INSTALL_PROFILE" in
   desktop) CONFIG_NAME="$HOST_NAME" ;;
   headless) CONFIG_NAME="${HOST_NAME}-headless" ;;
-  *) die "INSTALL_PROFILE 须为 desktop 或 headless" ;;
+  *) die_t "INSTALL_PROFILE 须为 desktop 或 headless" "INSTALL_PROFILE must be desktop or headless" ;;
 esac
 
 # 允许位置参数作为磁盘设备的快捷方式
@@ -69,16 +69,16 @@ if [ -z "$DISK" ] && [ ${#REMAINING_ARGS[@]} -gt 0 ]; then
   [ ${#REMAINING_ARGS[@]} -gt 1 ] && warn_t "多余的参数将被忽略, 仅使用 $DISK" "extra args ignored, using only $DISK"
 fi
 
-[ -n "$DISK" ] || die "缺少 --disk 参数 (安装用法见 ./build.sh -h)"
-[ -b "$DISK" ] || die "磁盘 $DISK 不存在"
-[ "$(id -u)" = 0 ] || die "请用 sudo 运行"
+[ -n "$DISK" ] || die_t "缺少 --disk 参数 (安装用法见 ./build.sh -h)" "missing --disk (see ./build.sh -h)"
+[ -b "$DISK" ] || die_t "磁盘 $DISK 不存在" "disk $DISK does not exist"
+[ "$(id -u)" = 0 ] || die_t "请用 sudo 运行" "run with sudo"
 
 # ---- Live CD 环境守卫: 已装系统上误跑本脚本会 zap 全盘摧毁数据 ----
 # 判据: Live 根为 tmpfs 或存在 /nix/.ro-store (ISO squashfs store 层);
 # 已装系统 (磁盘文件系统根 + 无 overlay store) 两者皆假 → 拒绝并指引
 # 统一入口 build.sh (环境感知, Live 自动转安装、已装走日常重建)。
 if [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" != "tmpfs" ] && [ ! -d /nix/.ro-store ]; then
-  die "非 Live CD 环境! install.sh 会全盘清空; 日常重建请用 ./build.sh"
+  die_t "非 Live CD 环境! install.sh 会全盘清空; 日常重建请用 ./build.sh" "NOT a Live CD env! install.sh wipes the whole disk; use ./build.sh for daily rebuilds"
 fi
 
 # ---- 临时禁用 systemd-oomd: 低内存 VM 防护误杀 (脚本最前, 覆盖所有阶段) ----
@@ -101,7 +101,7 @@ REAL_DISK=$(readlink -f "$DISK" 2>/dev/null || echo "$DISK")
 # RETRY_N=20 ./install.sh -d /dev/sda 即可调整; 设非 0 值恢复次数上限
 RETRY_N="${RETRY_N:-0}"           # 各阶段最大尝试次数; 0 (默认) = 无限重试, Ctrl-C 随时中止
 # 非法值 (负数/垃圾) 不静默当无限 —— 语义错位比显式失败更难排查
-case "$RETRY_N" in ''|*[!0-9]*) die "RETRY_N 须为非负整数 (0=无限重试), 当前: $RETRY_N" ;; esac
+case "$RETRY_N" in ''|*[!0-9]*) die_t "RETRY_N 须为非负整数 (0=无限重试), 当前: $RETRY_N" "RETRY_N must be a non-negative integer (0 = unlimited), got: $RETRY_N" ;; esac
 RETRY_WAIT_S="${RETRY_WAIT_S:-15}"  # 重试间隔秒 (被杀进程内存即时释放, 短等待足够)
 retry() {
   # retry <阶段描述> <命令 [args...]>: 失败自动重试, RETRY_N 有限时耗尽返回最后一次 rc。
@@ -154,10 +154,10 @@ if [ -f "$MIHOMO_DIR/mihomo" ] && [ ! -x "$MIHOMO_DIR/mihomo" ]; then
 fi
 if [ -x "$MIHOMO_DIR/mihomo" ]; then
   if ss -tln 2>/dev/null | grep -q ':7890 '; then
-    info "mihomo 已在运行 (port 7890), 复用为安装代理"
+    info_t "mihomo 已在运行 (port 7890), 复用为安装代理" "mihomo already running (port 7890); reusing as install proxy"
     export_use_mihomo=1
   else
-    info "检测到仓库自带 mihomo, 启动安装期代理..."
+    info_t "检测到仓库自带 mihomo, 启动安装期代理..." "bundled mihomo found; starting install-time proxy..."
     nohup ./mihomo/mihomo -d ./mihomo >mihomo/mihomo.log 2>&1 &
     # 等待 mix-port 就绪 (最多 ~5s); if 形式防 grep 不匹配触发 set -e 退出
     for i in 1 2 3 4 5; do
@@ -167,11 +167,11 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
       sleep 1
     done
     if ss -tln 2>/dev/null | grep -q ':7890 '; then
-      info "mihomo 就绪: TUN + mixed-port 7890 (日志: mihomo/mihomo.log)"
+      info_t "mihomo 就绪: TUN + mixed-port 7890 (日志: mihomo/mihomo.log)" "mihomo ready: TUN + mixed-port 7890 (log: mihomo/mihomo.log)"
       export_use_mihomo=1
     else
-      warn "mihomo 5s 内未就绪 (架构不符/配置错误?), 安装继续 (无代理)"
-      warn "  排查: cat $MIHOMO_DIR/mihomo.log"
+      warn_t "mihomo 5s 内未就绪 (架构不符/配置错误?), 安装继续 (无代理)" "mihomo not ready in 5s (arch mismatch/bad config?); continuing without proxy"
+      warn_t "  排查: cat $MIHOMO_DIR/mihomo.log" "  debug: cat $MIHOMO_DIR/mihomo.log"
     fi
   fi
   if [ "${export_use_mihomo:-0}" = 1 ]; then
@@ -181,7 +181,7 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
     if command -v iptables >/dev/null 2>&1 \
        && iptables -I INPUT -p tcp --dport 7890 -j ACCEPT 2>/dev/null \
        && iptables -I INPUT -p tcp --dport 9090 -j ACCEPT 2>/dev/null; then
-      info "防火墙已放行入站 7890/9090 (tcp), LAN 可访问"
+      info_t "防火墙已放行入站 7890/9090 (tcp), LAN 可访问" "firewall opened for inbound 7890/9090 (tcp); LAN reachable"
       # 7890: 模板 allow-lan: true, mihomo 绑全部接口, iptables 放行即通。
       # 9090: 控制 API 在 config.yaml 只绑 127.0.0.1:9090 (回环), LAN 面板访问
       # 经 PREROUTING DNAT 转到回环; conntrack 自动回程, 无需额外规则。失败仅
@@ -189,21 +189,21 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
       # DNAT 到 127.0.0.1 的包默认被内核判 martian 丢弃 (route_localnet=0),
       # LAN→:9090 静默不通 (实测踩坑); 显式放行 127/8 经非 lo 接口
       sysctl -w net.ipv4.conf.all.route_localnet=1 >/dev/null 2>&1 \
-        || warn "route_localnet=1 设置失败, LAN 访问面板可能不通"
+        || warn_t "route_localnet=1 设置失败, LAN 访问面板可能不通" "route_localnet=1 failed; LAN panel access may not work"
       if iptables -t nat -A PREROUTING -p tcp --dport 9090 \
            -j DNAT --to-destination 127.0.0.1:9090 2>/dev/null; then
-        info "控制 API DNAT 已配置: LAN :9090 → 127.0.0.1:9090"
+        info_t "控制 API DNAT 已配置: LAN :9090 → 127.0.0.1:9090" "control API DNAT configured: LAN :9090 -> 127.0.0.1:9090"
       else
-        warn "控制 API DNAT 失败, LAN 面板可能不可达 (本机 API 不受影响)"
+        warn_t "控制 API DNAT 失败, LAN 面板可能不可达 (本机 API 不受影响)" "control API DNAT failed; LAN panel may be unreachable (local API unaffected)"
       fi
     else
-      warn "防火墙放行不可用/失败, LAN 访问可能不通 (本机代理不受影响)"
+      warn_t "防火墙放行不可用/失败, LAN 访问可能不通 (本机代理不受影响)" "firewall open unavailable/failed; LAN access may fail (local proxy unaffected)"
     fi
     # 控制面板 (external-controller 绑 127.0.0.1:9090 + secret; LAN 经上方 DNAT
     # 访问): 安装期可从局域网另一台机器开面板切节点
     if ss -tln 2>/dev/null | grep -q ':9090 '; then
       LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
-      info "控制 API 就绪: 本机 http://127.0.0.1:9090/ui, LAN http://${LAN_IP}:9090/ui (secret 同 mihomo/config.yaml)"
+      info_t "控制 API 就绪: 本机 http://127.0.0.1:9090/ui, LAN http://${LAN_IP}:9090/ui (secret 同 mihomo/config.yaml)" "control API ready: local http://127.0.0.1:9090/ui, LAN http://${LAN_IP}:9090/ui (secret = mihomo/config.yaml)"
     fi
     # TUN 透明代理需要本机 DNS 被 mihomo 接管 (fake-ip 入口): NM 的 rc-manager=
     # resolvconf 模式下 /etc/resolv.conf 是独立文件, 直接写入。与生产 resolv.conf
@@ -215,9 +215,9 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
     # 断供, 由下方环境变量兜底 (nix 拉取确定可用); 面板切节点后可重试
     if printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 9.9.9.9\n' > /etc/resolv.conf 2>/dev/null \
        && grep -q '1.1.1.1' /etc/resolv.conf; then
-      info "已设置本机 DNS: 1.1.1.1/8.8.8.8/9.9.9.9 (出网即被 TUN dns-hijack 截回 mihomo)"
+      info_t "已设置本机 DNS: 1.1.1.1/8.8.8.8/9.9.9.9 (出网即被 TUN dns-hijack 截回 mihomo)" "local DNS set: 1.1.1.1/8.8.8.8/9.9.9.9 (queries are hijacked back to mihomo by TUN dns-hijack)"
     else
-      warn "无法写入 /etc/resolv.conf, 本机 DNS 保持网关 -> 污染风险 (环境变量兜底不受影响)"
+      warn_t "无法写入 /etc/resolv.conf, 本机 DNS 保持网关 -> 污染风险 (环境变量兜底不受影响)" "cannot write /etc/resolv.conf; DNS stays at gateway -> pollution risk (env-var fallback unaffected)"
     fi
     # TUN 透明代理已覆盖全部出站 (gvisor 栈读 TUN 包 → fake-ip 域名分流):
     # 实测无环境变量时 cache.nixos.org/github/channels/api.github.com 全通。
@@ -228,7 +228,7 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
     # 防火墙放行供 LAN 访问面板/代理 (Live CD 只读, 只能运行时 iptables)
     export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
     export no_proxy=localhost,127.0.0.1
-    info "TUN 透明代理已接管 (实测全链 200), 环境变量作冗余兜底 (7890, no_proxy=localhost)"
+    info_t "TUN 透明代理已接管 (实测全链 200), 环境变量作冗余兜底 (7890, no_proxy=localhost)" "TUN transparent proxy active (verified 200); env vars kept as fallback (7890, no_proxy=localhost)"
   fi
 fi
 
@@ -569,7 +569,7 @@ sed "s|DISK_DEVICE_PLACEHOLDER|$REAL_DISK|g" "$DISKO_CFG" > "$DISKO_TMP"
 # 等大"语义 (休眠只需 swap ≥ RAM, 无谓占用目标盘), 与装机后语义一致。
 if [ "$MEM_MB" -lt 8192 ] && grep -q 'swap\.swapfile\.size' "$DISKO_TMP"; then
   sed_replace "s|swap\.swapfile\.size = \"[^\"]*\"|swap.swapfile.size = \"8G\"|" "$DISKO_TMP"
-  info "低内存安装期: swapfile 放宽至 8G (虚拟内存留足)"
+  info_t "低内存安装期: swapfile 放宽至 8G (虚拟内存留足)" "low-RAM install: swapfile relaxed to 8G (virtual-memory headroom)"
 fi
 # disko --mode zap_create_mount: 等效 destroy + format + mount, 一步完成
 # 不提供 --yes-wipe-all-disks: 全盘 wipe 必须经上方人工确认 (及 disko 自身
@@ -674,7 +674,7 @@ else
   warn_t "swapfile 不存在 ($SWAPFILE), disko 可能未创建, 继续安装" "swapfile missing ($SWAPFILE); disko may not have created it; continuing"
 fi
 # free 的表头随 locale 本地化 (中文为"交换:"), awk '/Swap:/' 匹配失败 → 直接读 meminfo
-info "总 swap: $(awk '/SwapTotal/{print int($2/1024)}' /proc/meminfo)M"
+info_t "总 swap: $(awk '/SwapTotal/{print int($2/1024)}' /proc/meminfo)M" "Total swap: $(awk '/SwapTotal/{print int($2/1024)}' /proc/meminfo)M"
 
 # swapfile 启用后虚拟内存扩大, 重算 store 可写层上限并提升 (阶段 1 无磁盘
 # swap 时算出的值偏保守; 只增不减, 见 resize_store_tmpfs)
@@ -754,7 +754,7 @@ store_drain() {
   MOVE_LIST=$(comm -23 <(printf '%s\n' "$SRC_LIST") <(printf '%s\n' "$DST_LIST") 2>/dev/null) || MOVE_LIST=""
   [ -n "$MOVE_LIST" ] || return 0
   before=$(df -k /nix/.rw-store 2>/dev/null | tail -1 | awk '{print $3}')
-  info "搬运 $(printf '%s\n' "$MOVE_LIST" | wc -l) 个存量 store path 到目标盘 (腾出 tmpfs)..."
+  info_t "搬运 $(printf '%s\n' "$MOVE_LIST" | wc -l) 个存量 store path 到目标盘 (腾出 tmpfs)..." "moving $(printf '%s\n' "$MOVE_LIST" | wc -l) existing store paths to target disk (freeing tmpfs)..."
   # 批量分传 (每批 1000: 防 ARG_MAX, 分批使失败只波及单批); 尽力而为 —— 失败
   # 静默 (只损失增量命中), 缺失项由预热构建在目标盘重新下载
   printf '%s\n' "$MOVE_LIST" \
@@ -765,7 +765,8 @@ store_drain() {
     <(find /mnt/nix/store -mindepth 1 -maxdepth 1 ! -type c \
       -printf '/nix/store/%f\n' 2>/dev/null | sort -u) 2>/dev/null \
     | while read -r p; do rm -rf "/nix/.rw-store/store/${p##*/}"; done
-  info "存量搬运完成, 释放 tmpfs $(df -k /nix/.rw-store 2>/dev/null | tail -1 \
+  info_t "存量搬运完成, 释放 tmpfs $(df -k /nix/.rw-store 2>/dev/null | tail -1 \
+    | awk -v b="${before:-0}" '{d=(b-$3)/1024/1024; if(d<0)d=0; printf "%.1fG", d}')" "existing-path drain done; tmpfs freed: $(df -k /nix/.rw-store 2>/dev/null | tail -1 \
     | awk -v b="${before:-0}" '{d=(b-$3)/1024/1024; if(d<0)d=0; printf "%.1fG", d}')"
   return 0
 }
