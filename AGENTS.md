@@ -20,7 +20,7 @@
 - `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix.example`（本机定制模板；`local.nix` 未跟踪）。
 - `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入；涵盖网络、硬件、桌面、登录、secrets、snapper、data-disk、mihomo、虚拟化、nix-ld 等（如 `modules/nixos/networking.nix`）。
 - `modules/home/` — Home Manager 模块；桌面/应用配置位于 `programs/<name>.nix`（如 `modules/home/programs/git.nix`），`persist.nix` 是用户级持久化清单。
-- `scripts/` — `install.sh`（Live ISO 安装；默认 headless，`--desktop` 首装桌面）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）。
+- `scripts/` — `install.sh`（Live ISO 全新安装；默认 headless，`--desktop` 首装桌面；由 build.sh 在 Live 环境自动调用）、`restore-install.sh`（同身份恢复安装，由 build.sh 带 `--backup-key` 时调用）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）。
 - `patches/` — 上游补丁（如 `spice-gtk-wayland-mouse.patch`），经 overlay/`overrideAttrs` 应用。
 - `secrets/` — `secrets.template.yaml` 明文模板与 `secrets.yaml`（sops 密文）。
 - `doc/` — 方案与记录：`ai-coding.md`（Magpie/AI 工具链）、`fix-history.md`（根因与修复记录）、`wework.md`（微信/Wine 适配）。
@@ -30,11 +30,10 @@
 
 ```bash
 ./build.sh                              # 日常改配置用这个：先做 swap/resume 适配（构建后由 trap 还原），再 nixos-rebuild switch
-./build.sh -d /dev/sda [--backup-key <文件>]  # Live CD 下带 --backup-key 转同身份恢复安装(restore-install.sh)，否则转 install.sh；已装系统传参给 nixos-rebuild
+./build.sh -d /dev/sda [--desktop|--headless]  # Live ISO 全新安装（唯一安装入口；默认 headless, 清空目标盘；已装系统传参给 nixos-rebuild）
+./build.sh -d /dev/sda --backup-key <文件> [--desktop]  # Live ISO 同身份恢复安装（继承旧 host key/local.nix，转 restore-install.sh）
 nixos-rebuild build --flake .#nixos     # 只构建不切换，用于验证
 nix flake update [input]                # 更新全部或单个 flake input
-sudo ./scripts/install.sh --disk /dev/sda   # Live ISO 全新安装 (默认 headless; 清空目标盘)
-sudo ./scripts/install.sh --disk /dev/sda --desktop   # 首装桌面
 # 首启后切桌面: cd ~/code/nixos-config && ./build.sh --desktop
 bash -n scripts/*.sh                    # 修改 shell 脚本后的语法校验
 git diff --check                        # 提交前空白/冲突检查
@@ -70,7 +69,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `modules/home/persist.nix` — 用户级持久化唯一清单。
 - `modules/nixos/mihomo-ruleset.nix` — mihomo 本地规则集（固定 upstream rev，activation 从 Nix store 复制）。
 - `modules/home/programs/magpie.nix` — AI 工具异步安装/服务/S3 同步；不安装或写 Pi/Magpie 插件清单。
-- `build.sh`、`scripts/install.sh`、`scripts/adapt-hardware.sh`、`scripts/common.sh` — 构建与安装入口。
+- `build.sh`、`scripts/install.sh`、`scripts/restore-install.sh`、`scripts/adapt-hardware.sh`、`scripts/common.sh` — 构建与安装链路；唯一用户入口是 `build.sh`，按环境分流到安装脚本。
 - `README.md`、`doc/ai-coding.md`、`doc/fix-history.md`、`doc/wework.md` — 安装流程、工具链与历史踩坑；改相关模块前先读对应文档。
 
 ## Runtime/Tooling Preferences

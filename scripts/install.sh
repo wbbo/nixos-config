@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # NixOS 安装脚本 —— disko 分区 + nixos-install
-# 用法: sudo ./scripts/install.sh --disk /dev/sdb [--desktop]
+# 统一入口: ./build.sh -d /dev/sdb [--desktop] (Live 环境自动转入本脚本);
+# 本脚本一般不由用户直接运行, 手动调用等价:
+#   sudo ./scripts/install.sh --disk /dev/sdb [--desktop]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

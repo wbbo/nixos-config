@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 从备份私钥恢复同身份并调用安装脚本。
-# 用法: sudo ./scripts/restore-install.sh --backup-key /path/to/backup-key \
-#         --disk /dev/nvme0n1 [--desktop|--headless]
+# 统一入口: ./build.sh --backup-key /path/to/backup-key -d /dev/nvme0n1 \
+#           [--desktop|--headless] (Live 环境下 build.sh 自动转入本脚本);
+# --check-only 只校验不修改, 可手动直接运行。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,7 +16,9 @@ CHECK_ONLY=0
 
 usage() {
   cat <<'EOF'
-用法: sudo ./scripts/restore-install.sh [选项]
+用法: ./build.sh --backup-key <文件> -d <设备> [--desktop|--headless]
+      (统一入口, Live 环境下 build.sh 自动转入本脚本)
+手动调用: sudo ./scripts/restore-install.sh [选项]
 
 从备份私钥恢复 host key，使用仓库中的 local.nix，然后通过 build.sh 调用安装流程。
 

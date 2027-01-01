@@ -24,7 +24,8 @@
 # 生成 host/user key 和 mihomo/backup-key
 bash mihomo/key.sh
 
-sudo ./scripts/restore-install.sh \
+# 统一入口 build.sh：Live 环境检测到 --backup-key 自动转入 restore-install.sh
+sudo ./build.sh \
   --backup-key /home/wbb/code/nixos-config/mihomo/backup-key \
   --disk /dev/nvme0n1 \
   --desktop
@@ -38,12 +39,12 @@ sudo ./scripts/restore-install.sh \
 4. **要求输入 `RESTORE` 确认**；其他输入取消，不修改 `/etc/ssh`。
 5. 备份现有 host key 到 `/root/restore-install-ssh-*`。
 6. 恢复 host key。
-7. 调用 `scripts/install.sh`；成功保留结果，失败回滚 host key。
+7. 经 `./build.sh -d <盘>` 转入 `scripts/install.sh` 安装；成功保留结果，失败回滚 host key。
 
-只校验、不修改、不安装：
+只校验、不修改、不安装（校验工具，任意环境可直接运行；Live 下也可经 `./build.sh --backup-key <文件> --check-only` 转发）：
 
 ```bash
-sudo ./scripts/restore-install.sh \
+sudo bash scripts/restore-install.sh \
   --backup-key /home/wbb/code/nixos-config/mihomo/backup-key \
   --check-only
 ```

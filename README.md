@@ -22,7 +22,7 @@ sudo ./build.sh \
   --desktop
 ```
 
-`build.sh` 在 Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`（直接调用该脚本等价）：用备份私钥解密 `secrets/secrets.yaml`、恢复 host key，并使用仓库中的 `local.nix`，再调用 `install.sh`；覆盖前要求输入 `RESTORE`，失败会回滚。它不生成新 host key，也不改 `.sops.yaml`。默认 headless；只校验可加 `--check-only`。
+`build.sh` 在 Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`（统一入口为 `build.sh`，底层脚本仅供调试直接调用）：用备份私钥解密 `secrets/secrets.yaml`、恢复 host key，并使用仓库中的 `local.nix`，再经 `install.sh` 安装；覆盖前要求输入 `RESTORE`，失败会回滚。它不生成新 host key，也不改 `.sops.yaml`。默认 headless；只校验可加 `--check-only`。
 
 ### 全新安装/新 host key
 
