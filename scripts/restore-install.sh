@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 从备份私钥恢复同身份并调用安装脚本。
 # 统一入口: ./build.sh --backup-key /path/to/backup-key -d /dev/nvme0n1 \
-#           [--desktop] (默认 headless; Live 环境下 build.sh 自动转入本脚本);
+#           [--desktop|--minimal] (默认 headless; Live 环境下 build.sh 自动转入本脚本);
 # --check-only 只校验不修改, 可手动直接运行。
 set -euo pipefail
 
@@ -22,8 +22,8 @@ usage() {
   # VT 控制台无 CJK 字形, 帮助整块切英文; 其余 (ssh/图形终端/管道) 中文
   if tty_is_vt; then
     cat <<'EOF'
-Usage: ./build.sh --backup-key <file> -d <device> [--desktop]
-      (default headless; only --desktop needs to be explicit. Unified entry:
+Usage: ./build.sh --backup-key <file> -d <device> [--desktop|--minimal]
+      (default headless; --desktop/--minimal are explicit. Unified entry:
        under a Live env build.sh switches into this script automatically)
 Manual call: sudo ./scripts/restore-install.sh [options]
 
@@ -34,6 +34,7 @@ Options:
   --backup-key <file>  backup private key (default <repo>/mihomo/backup-key)
   -d, --disk <device>  target disk (required for install)
   --desktop            install the desktop profile (default headless)
+  --minimal            install the minimal profile (fewest packages, fastest install)
   --check-only         verify key + repo only; touches neither /etc/ssh nor installs
   -h, --help           show help
 
@@ -51,8 +52,8 @@ Notes:
 EOF
   else
     cat <<'EOF'
-用法: ./build.sh --backup-key <文件> -d <设备> [--desktop]
-      (默认 headless, 只有 --desktop 需要明确指定; 统一入口, Live 环境下
+用法: ./build.sh --backup-key <文件> -d <设备> [--desktop|--minimal]
+      (默认 headless, --desktop/--minimal 显式指定; 统一入口, Live 环境下
        build.sh 自动转入本脚本)
 手动调用: sudo ./scripts/restore-install.sh [选项]
 
@@ -61,7 +62,8 @@ EOF
 选项:
   --backup-key <文件> 备份私钥（默认 <仓库>/mihomo/backup-key）
   -d, --disk <设备>  目标磁盘（安装时必需）
-  --desktop          安装桌面配置（默认 headless, 只有 --desktop 需要明确指定）
+  --desktop          安装桌面配置（默认 headless, --desktop/--minimal 显式指定）
+  --minimal          安装最小层配置（软件最少, 安装最快）
   --check-only       只校验备份私钥和仓库，不修改 /etc/ssh、不安装
   -h, --help         显示帮助
 
@@ -94,6 +96,8 @@ while [ $# -gt 0 ]; do
       INSTALL_PROFILE="desktop"; shift ;;
     --headless)
       INSTALL_PROFILE="headless"; shift ;;
+    --minimal)
+      INSTALL_PROFILE="minimal"; shift ;;
     --check-only)
       CHECK_ONLY=1; shift ;;
     -h|--help)

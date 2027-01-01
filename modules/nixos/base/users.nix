@@ -3,7 +3,7 @@
 # 注意: update-users-groups.pl 对 hashedPasswordFile 的内容原样写入 shadow 不再哈希,
 # 必须喂哈希 —— passwordFile 选项在 nixpkgs 26.05 已是 hashedPasswordFile 的废弃别名,
 # 喂明文会导致明文落入 /etc/shadow 且 pam 验证失败 (root+主用户全部锁死)。
-{ pkgs, config, ... }:
+{ pkgs, config, profile ? "headless", ... }:
 {
   # 完全声明式密码管理: 每次激活强制覆盖 shadow 哈希
   # (手动 passwd 改的会被回写; 改密码 = 编辑 secrets → rebuild)
@@ -44,7 +44,8 @@
     # 主组与用户名一致 (默认 NixOS 是 users, 这里不写死)
     group = config.mainUser;
     home = "/home/${config.mainUser}";
-    shell = pkgs.fish;
+    # minimal 不装 fish, 主用户回落 bash (fish+配置由非 minimal 层提供)
+    shell = if profile != "minimal" then pkgs.fish else pkgs.bashInteractive;
     ignoreShellProgramCheck = true;
 
     # yescrypt 哈希由上方 activationScripts 从明文 secret 派生

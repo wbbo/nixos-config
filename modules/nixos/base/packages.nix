@@ -1,5 +1,5 @@
 # 系统级程序与软件包 (基础 profile; 桌面专用包见 desktop-packages.nix)
-{ pkgs, ... }:
+{ pkgs, profile ? "headless", ... }:
 {
   ### /bin/bash 兼容链
   # NixOS 的根上只有 /bin/sh (指向 bash-interactive 的 sh), 没有 /bin/bash。
@@ -12,7 +12,7 @@
   # git / neovim 等用户程序由 Home Manager 统一管理。
   programs = {
     bash.enable = true;
-    fish.enable = true;
+    fish.enable = profile != "minimal";  # minimal 回落 bash
     # git-lfs: 装包 + /etc/gitconfig 自动写 filter.lfs。
     # package 换 git.override: svnSupport 加 git svn 子命令; withLibsecret
     # 加凭据助手; withSsh 硬编码 ssh 路径。与 HM programs.git 同一 store 路径。

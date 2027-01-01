@@ -1,13 +1,16 @@
 # Home Manager 入口 —— 主用户的家目录配置
 # 由 hosts/default/configuration.nix 的 home-manager.users.<mainUser> 引入,
 # mainUser 通过 extraSpecialArgs 传入 (见 hosts/default/configuration.nix)。
-{ desktop, lib, pkgs, noctaliaPkg, mainUser, ... }:
+{ desktop, lib, pkgs, noctaliaPkg, mainUser, profile ? "headless", ... }:
 {
   imports = [
-    # 基础 CLI / 开发工具 / Agent 配置, headless 也保留
-    ./programs/fish.nix
+    # 所有 profile 都要: 身份 / 远端访问 / 持久化
     ./programs/git.nix
     ./programs/ssh.nix
+    ./persist.nix
+  ] ++ lib.optionals (profile != "minimal") [
+    # 基础 CLI / 开发工具 / Agent 配置, headless/desktop 保留, minimal 裁掉
+    ./programs/fish.nix
     ./programs/neovim.nix
     ./programs/magpie.nix
     ./programs/pigma.nix
@@ -18,7 +21,6 @@
     ./programs/node.nix
     ./programs/c-cpp.nix
     ./programs/starship.nix
-    ./persist.nix
   ] ++ lib.optionals desktop [
     # 桌面/图形会话相关
     ./niri
@@ -131,7 +133,8 @@
   programs.home-manager.enable = true;
 
   ### 用户级软件包(CLI 增强 / 桌面小工具)
-  home.packages = with pkgs; [
+  home.packages =
+    lib.optionals (profile != "minimal") (with pkgs; [
     bat           # cat 替代,带语法高亮
     eza           # ls 替代,带图标
     fd            # find 替代
@@ -146,7 +149,8 @@
     nixfmt
 
     brightnessctl # 亮度(笔记本; CLI, 不依赖图形会话)
-  ] ++ lib.optionals desktop (with pkgs; [
+    ])
+    ++ lib.optionals desktop (with pkgs; [
     playerctl     # 媒体键控制
     pavucontrol   # 音量图形控制
 

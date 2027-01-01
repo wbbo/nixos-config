@@ -40,6 +40,7 @@ Options:
   --backup-key <file>        backup private key (Live install mode only; goes to restore-install.sh.
                              On an installed system it errors out with guidance)
   --desktop                  install/switch to the desktop profile (default headless)
+  --minimal                  install the minimal profile (fewest packages, fastest install)
   -h, --help                 show this help
 
 Note: the full-disk confirm requires typing the full device path or YES;
@@ -69,6 +70,7 @@ EOF
   --backup-key <文件>      备份私钥 (仅 Live 安装模式生效, 转入 restore-install.sh
                            同身份恢复安装; 日常环境直接报错指路)
   --desktop                安装/切换到桌面配置 (默认 headless, 省略即 headless)
+  --minimal                安装最小层配置 (软件最少, 安装最快)
   -h, --help               显示本帮助
 
 说明: 全盘确认默认要求完整输入设备路径或 YES;
@@ -107,9 +109,9 @@ for _arg in "$@"; do
 done
 if [ "$HAS_BACKUP_KEY" = 1 ] && ! is_live; then
   die_t "--backup-key 仅在 Live ISO 安装时生效。同身份重装请在 Live 环境运行:
-  ${0##*/} --backup-key <文件> -d <磁盘> [--desktop]
+  ${0##*/} --backup-key <文件> -d <磁盘> [--desktop|--minimal]
 已装系统校验备份可用: bash scripts/restore-install.sh --backup-key <文件> --check-only" "--backup-key only works during Live ISO install. For same-identity reinstall, run in the Live env:
-  ${0##*/} --backup-key <file> -d <disk> [--desktop]
+  ${0##*/} --backup-key <file> -d <disk> [--desktop|--minimal]
 Verify on an installed system: bash scripts/restore-install.sh --backup-key <file> --check-only"
 fi
 
@@ -137,12 +139,13 @@ if [ ! -f "$LOCAL_NIX" ]; then
   die_t "缺少 $LOCAL_NIX：可从 hosts/default/local.nix.example 复制并修改，或从备份恢复；拒绝使用默认 mainUser，以免删除现有用户" "missing $LOCAL_NIX: copy from hosts/default/local.nix.example or restore from backup; refusing default mainUser (it would delete existing users)"
 fi
 
-# ---- 已装系统: 解析 build 参数 (profile 无状态: 默认 headless, 只有 --desktop 需明确指定) ----
+# ---- 已装系统: 解析 build 参数 (profile 无状态: 默认 headless, --desktop/--minimal 需明确指定) ----
 INSTALL_PROFILE=headless
 REBUILD_ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --desktop) INSTALL_PROFILE=desktop ;;
+    --minimal) INSTALL_PROFILE=minimal ;;
     --headless) INSTALL_PROFILE=headless ;;   # 兼容保留: 等价于默认 headless
     *) REBUILD_ARGS+=("$arg") ;;
   esac
@@ -150,6 +153,7 @@ done
 case "$INSTALL_PROFILE" in
   desktop) CONFIG_NAME="$(host_name)" ;;
   headless) CONFIG_NAME="$(host_name)-headless" ;;
+  minimal) CONFIG_NAME="$(host_name)-minimal" ;;
 esac
 info_t "构建 profile: $INSTALL_PROFILE (flake path:${SCRIPT_DIR}#${CONFIG_NAME})" "Build profile: $INSTALL_PROFILE (flake path:${SCRIPT_DIR}#${CONFIG_NAME})"
 
@@ -333,6 +337,7 @@ bash scripts/adapt-hardware.sh
 HOST_NAME="$(host_name)"
 CONFIG_NAME="$HOST_NAME"
 [ "$INSTALL_PROFILE" = headless ] && CONFIG_NAME="${HOST_NAME}-headless"
+[ "$INSTALL_PROFILE" = minimal ] && CONFIG_NAME="${HOST_NAME}-minimal"
 
 # 构建用适配后的工作区文件; 退出时由上方 trap 还原 (系统已固化)
 # 用 path: 引用而不是 Git 树，确保未跟踪但本机保留的 hostName/mainUser

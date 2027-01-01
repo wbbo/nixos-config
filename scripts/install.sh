@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # NixOS 安装脚本 —— disko 分区 + nixos-install
-# 统一入口: ./build.sh -d /dev/sdb [--desktop] (Live 环境自动转入本脚本);
+# 统一入口: ./build.sh -d /dev/sdb [--desktop|--minimal] (Live 环境自动转入本脚本);
 # 本脚本一般不由用户直接运行, 手动调用等价:
-#   sudo ./scripts/install.sh --disk /dev/sdb [--desktop]
+#   sudo ./scripts/install.sh --disk /dev/sdb [--desktop|--minimal]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +27,7 @@ case "$INSTALL_ENGINE" in auto|classic|disko) ;; *) t "INSTALL_ENGINE 须为 aut
 HOST_NAME="$(host_name)"
 HOST_DIR="$(host_dir)"
 
-# 安装 profile: 默认 headless (无桌面); --desktop 安装桌面
+# 安装 profile: 默认 headless (无桌面); --desktop 桌面; --minimal 最小层
 INSTALL_PROFILE="${INSTALL_PROFILE:-headless}"
 
 # mainUser / local.nix 预检必须在 disko 清盘之前完成:
@@ -40,7 +40,7 @@ case "$MAIN_USER" in
   root|*[!a-z0-9_-]*) die_t "mainUser 非法: $MAIN_USER (仅允许小写字母/数字/_/-)" "invalid mainUser: $MAIN_USER (lowercase letters/digits/_/- only)" ;;
 esac
 
-if ! TEMP=$(getopt -o d:h --long disk:,help,desktop,headless -n "$SCRIPT_NAME" -- "$@"); then
+if ! TEMP=$(getopt -o d:h --long disk:,help,desktop,headless,minimal -n "$SCRIPT_NAME" -- "$@"); then
   t "参数解析错误" "argument parse error" >&2; exit 1
 fi
 eval set -- "$TEMP"
@@ -50,6 +50,7 @@ while true; do
     -d|--disk) DISK="$2"; shift 2 ;;
     --desktop) INSTALL_PROFILE=desktop; shift ;;
     --headless) INSTALL_PROFILE=headless; shift ;;
+    --minimal) INSTALL_PROFILE=minimal; shift ;;
     -h|--help) exit 0 ;;   # 帮助职责在统一入口 build.sh -h, 此处静默退出
     --) shift; break ;;
     *) t "未知选项: $1" "unknown option: $1" >&2; exit 1 ;;
@@ -59,7 +60,8 @@ done
 case "$INSTALL_PROFILE" in
   desktop) CONFIG_NAME="$HOST_NAME" ;;
   headless) CONFIG_NAME="${HOST_NAME}-headless" ;;
-  *) die_t "INSTALL_PROFILE 须为 desktop 或 headless" "INSTALL_PROFILE must be desktop or headless" ;;
+  minimal) CONFIG_NAME="${HOST_NAME}-minimal" ;;
+  *) die_t "INSTALL_PROFILE 须为 desktop、headless 或 minimal" "INSTALL_PROFILE must be desktop, headless or minimal" ;;
 esac
 
 # 允许位置参数作为磁盘设备的快捷方式

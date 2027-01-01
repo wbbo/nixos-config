@@ -6,7 +6,7 @@
 
 ## Architecture & Data Flow
 
-- 入口链：`flake.nix` → `nixosConfigurations.nixos`（桌面）/`nixosConfigurations.nixos-headless`（默认无桌面）→ `hosts/default/configuration.nix`（导入 base + 可选桌面模块）→ `modules/nixos/default.nix`（`desktop` specialArg 裁剪桌面模块）+ Home Manager（`modules/home/default.nix` 按 `desktop` 裁剪 Niri/Noctalia 等）。
+- 入口链：`flake.nix` → `nixosConfigurations.nixos`（桌面）/`nixosConfigurations.nixos-headless`（默认无桌面）/`nixosConfigurations.nixos-minimal`（最小层）→ `hosts/default/configuration.nix`（导入 base + 可选桌面模块）→ `modules/nixos/default.nix`（`desktop` specialArg 裁剪桌面模块）+ Home Manager（`modules/home/default.nix` 按 `desktop` 裁剪 Niri/Noctalia 等, 三层 profile 为 minimal < headless < desktop）。
 - `flake.nix` 通过 `specialArgs = { inherit inputs; hostName; }` 传参；HM 通过 `extraSpecialArgs = { inherit (inputs) noctalia; mainUser = config.mainUser; }` 获取用户与 `noctaliaPkg`（`_module.args`）。用户/主机名统一走 `config.mainUser` 与 `hostName`，禁止硬编码。
 - `hosts/default/local.nix.example` 可选：复制为 `hosts/default/local.nix`（已 gitignore）后填本机 `mainUser`、`hostName`、`dataDisk.dirs`、可选 NVIDIA、机器专属激活钩子。
 - 模块导入顺序敏感：impermanence **必须在 home-manager NixOS 模块之后**；HM 激活钩子（`lib.hm.dag.entryAfter`）决定配置投影时机。
@@ -16,11 +16,11 @@
 
 ## Key Directories
 
-- `flake.nix` — 入口：`hostName`/`hostDir`、桌面与 headless 两个配置。
+- `flake.nix` — 入口：`hostName`/`hostDir`、desktop/headless/minimal 三个配置（`profile` specialArg 分层）。
 - `hosts/default/` — 主机配置：`configuration.nix`（导入全部模块）、`disks.nix`（disko 布局）、`hardware-configuration.nix`（安装时由 `adapt-hardware.sh` 生成，之后静态使用）、`local.nix.example`（本机定制模板；`local.nix` 未跟踪）、`vmware.nix`/`qemu.nix`（可选 VM guest 模块，由 local.nix 按需 import）、`mihomo-local-patch.sh`（local.nix 可选引用的本机 mihomo 规则补丁）。
 - `modules/nixos/` — 系统级模块，由 `default.nix` 统一导入，按域分七个子目录：`base/`（基础系统）、`boot/`（引导/快照/持久化/数据盘）、`hardware/`（硬件与外设）、`net/`（网络与代理）、`desktop/`（桌面 profile 专属）、`security/`（secrets）、`vm/`（容器与虚拟化）（如 `modules/nixos/net/networking.nix`）。
 - `modules/home/` — Home Manager 模块；桌面/应用配置位于 `programs/<name>.nix`（如 `modules/home/programs/git.nix`），`persist.nix` 是用户级持久化清单。
-- `scripts/` — `install.sh`（Live ISO 全新安装；默认 headless，`--desktop` 首装桌面；由 build.sh 在 Live 环境自动调用）、`restore-install.sh`（同身份恢复安装，由 build.sh 带 `--backup-key` 时调用）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）、`vt-cjk.sh`（VT 控制台 CJK 字体终端 fbterm，配合安装输出的双语机制）。
+- `scripts/` — `install.sh`（Live ISO 全新安装；默认 headless，`--desktop` 首装桌面，`--minimal` 最小层；由 build.sh 在 Live 环境自动调用）、`restore-install.sh`（同身份恢复安装，由 build.sh 带 `--backup-key` 时调用）、`adapt-hardware.sh`（安装生成硬件配置；构建期只适配 swap/resume）、`common.sh`（共享函数）、`vt-cjk.sh`（VT 控制台 CJK 字体终端 fbterm，配合安装输出的双语机制）。
 - `patches/` — 上游补丁（如 `spice-gtk-wayland-mouse.patch`），经 overlay/`overrideAttrs` 应用。
 - `secrets/` — `secrets.template.yaml` 明文模板与 `secrets.yaml`（sops 密文）。
 - `doc/` — 方案与记录：`ai-coding.md`（Magpie/AI 工具链）、`fix-history.md`（根因与修复记录）、`wework.md`（微信/Wine 适配）。
@@ -30,7 +30,7 @@
 
 ```bash
 ./build.sh                              # 日常改配置用这个（默认 headless, 桌面加 --desktop）：先做 swap/resume 适配（构建后由 trap 还原），再 nixos-rebuild switch
-./build.sh -d /dev/sda [--desktop]      # Live ISO 全新安装（唯一安装入口；默认 headless, 只有 --desktop 需要明确指定, 清空目标盘；已装系统传参给 nixos-rebuild）
+./build.sh -d /dev/sda [--desktop|--minimal]  # Live ISO 全新安装（唯一安装入口；默认 headless, --desktop/--minimal 显式指定, 清空目标盘；已装系统传参给 nixos-rebuild）
 ./build.sh -d /dev/sda --backup-key <文件> [--desktop]  # Live ISO 同身份恢复安装（继承旧 host key/local.nix，转 restore-install.sh）
 nixos-rebuild build --flake .#nixos     # 只构建不切换，用于验证
 nix flake update [input]                # 更新全部或单个 flake input
@@ -63,7 +63,7 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 - `hosts/default/local.nix.example` — 本机定制模板；复制为未跟踪的 `hosts/default/local.nix` 后填 `dataDisk.dirs`、可选 NVIDIA、本地激活钩子。
 - `modules/nixos/base/features.nix` — `features.audio.enable` 开关；桌面裁剪由 flake specialArg / `build.sh` profile 决定。
 - `modules/nixos/desktop/desktop-packages.nix` — 桌面 profile 的图形/办公软件包。
-- `modules/nixos/hardware/kmscon.nix` — headless 本地 TTY 的 kmscon + fontconfig 字体（desktop 不启用）。
+- `modules/nixos/hardware/kmscon.nix` — headless 本地 TTY 的 kmscon + fontconfig 字体（desktop/minimal 不启用）。
 - `modules/nixos/default.nix` / `modules/home/default.nix` — base 与桌面模块聚合入口（nixos 侧按域分子目录导入，`desktop/` 经 `lib.optionals desktop` 门控）。
 - `modules/nixos/security/secrets.nix`、`modules/nixos/boot/persist.nix`、`modules/nixos/boot/data-disk.nix`、`modules/nixos/boot/snapper.nix` — 核心基础设施。
 - `modules/home/persist.nix` — 用户级持久化唯一清单。

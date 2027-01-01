@@ -1,8 +1,9 @@
 # 音频: PipeWire/rtkit (Wayland 友好; headless 的 pigma 也使用)
-# 由 features.audio.enable 控制, 默认开启; 纯服务器可在 local.nix 关闭。
-{ config, lib, pkgs, ... }:
+# 由 features.audio.enable 控制, 默认开启; 纯服务器可在 local.nix 关闭
+# (minimal profile 自动关闭: 最小层不含音频栈)。
+{ config, lib, pkgs, profile ? "headless", ... }:
 {
-  config = lib.mkIf config.features.audio.enable {
+  config = lib.mkIf (config.features.audio.enable && profile != "minimal") {
   security.rtkit.enable = true;
 
   services.pipewire = {

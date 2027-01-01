@@ -1,6 +1,6 @@
 # host: default (分发模板主机)
 # 主机入口 —— 导入系统/硬件模块和 Home Manager。
-{ config, lib, inputs, desktop, ... }:
+{ config, lib, inputs, desktop, profile, ... }:
 
 {
   imports = [
@@ -41,6 +41,7 @@
       gitUserName = config.gitUserName;
       gitUserEmail = config.gitUserEmail;
       inherit desktop;
+      inherit profile;
     };
     users.${config.mainUser} = import ../../modules/home;
   };

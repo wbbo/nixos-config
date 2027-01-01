@@ -70,13 +70,15 @@
     hostDir = "default";
     # 目标系统架构 (packages / nixosConfigurations 复用)
     system = "x86_64-linux";
-    mkNixos = desktop: extraModules: nixpkgs.lib.nixosSystem {
+    # profile 分层: minimal(最小) < headless(默认) < desktop(桌面); desktop 布尔由它派生
+    mkNixos = profile: extraModules: nixpkgs.lib.nixosSystem {
       system = system;
       specialArgs = {
         inherit inputs;
         # hostName 经 specialArgs 下发到各模块 (networking.nix 等引用)
         hostName = hostName;
-        inherit desktop;
+        desktop = profile == "desktop";
+        inherit profile;
       };
       modules = [ ./hosts/${hostDir}/configuration.nix ] ++ extraModules;
     };
@@ -91,9 +93,11 @@
 
     nixosConfigurations = {
       # 有桌面: 默认安装目标
-      ${hostName} = mkNixos true [ ];
+      ${hostName} = mkNixos "desktop" [ ];
       # 无桌面: 首次安装可先装这个, 首启后 ./build.sh 切到桌面
-      "${hostName}-headless" = mkNixos false [ ];
+      "${hostName}-headless" = mkNixos "headless" [ ];
+      # 最小层: 仅 git/ssh/bash 等系统必需 (测试 VM / 纯服务器, 安装最快)
+      "${hostName}-minimal" = mkNixos "minimal" [ ];
     };
   };
 
