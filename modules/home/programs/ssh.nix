@@ -1,4 +1,4 @@
-# SSH 用户密钥 —— sops secrets 声明式管理 (ssh-id-ed25519 / ssh-id-ed25519-pub)
+# SSH 用户密钥 —— sops secrets 声明式管理 (ssh-id-ed25519；公钥可推导不入 secrets)
 # 激活钩子从 /run/secrets 再生 ~/.ssh/id_ed25519{,.pub}: 重装/换机后一份
 # secrets.yaml 即恢复全部身份 (git 推拉 GitHub、ssh 跳板均依赖此密钥)。
 #
@@ -82,18 +82,19 @@
 
   home.activation.ssh-identity = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     PRIV="$(${pkgs.coreutils}/bin/cat /run/secrets/ssh-id-ed25519 2>/dev/null || true)"
-    PUB="$(${pkgs.coreutils}/bin/cat /run/secrets/ssh-id-ed25519-pub 2>/dev/null || true)"
-    if [ -n "$PRIV" ] && [ -n "$PUB" ]; then
+    # pub 不入 secrets (可推导)：写好私钥后现场推导 (2027-01-02 层级 3 精简)
+    if [ -n "$PRIV" ]; then
       ${pkgs.coreutils}/bin/mkdir -p "${config.home.homeDirectory}/.ssh"
       ${pkgs.coreutils}/bin/chmod 700 "${config.home.homeDirectory}/.ssh"
       # %s\n: 命令替换会剥掉值末尾的换行, OpenSSH 私钥缺尾换行即
       # "invalid format" (实测) —— 必须补回一个终止换行
       ${pkgs.coreutils}/bin/printf '%s\n' "$PRIV" > "${config.home.homeDirectory}/.ssh/id_ed25519"
+      # ssh-keygen 要求私钥权限 <=600, 先 chmod 再推导
       ${pkgs.coreutils}/bin/chmod 600 "${config.home.homeDirectory}/.ssh/id_ed25519"
-      ${pkgs.coreutils}/bin/printf '%s\n' "$PUB" > "${config.home.homeDirectory}/.ssh/id_ed25519.pub"
+      ${pkgs.openssh}/bin/ssh-keygen -y -f "${config.home.homeDirectory}/.ssh/id_ed25519" > "${config.home.homeDirectory}/.ssh/id_ed25519.pub"
       ${pkgs.coreutils}/bin/chmod 644 "${config.home.homeDirectory}/.ssh/id_ed25519.pub"
     else
-      echo "警告: ssh-id-ed25519(-pub) secret 缺失, SSH 用户密钥未配置" >&2
+      echo "警告: ssh-id-ed25519 secret 缺失, SSH 用户密钥未配置" >&2
     fi
   '';
 }

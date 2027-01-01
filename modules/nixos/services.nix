@@ -22,8 +22,8 @@ in
   services.openssh.openFirewall = false;
   # 仅密钥认证, 且禁止 root SSH 登录: 22 端口按 networking.nix 的
   # allowedTCPPorts 开放, 但 root 只能走本地控制台/Live ISO 恢复。
-  # 不把主用户的 ssh-id-ed25519-pub 注入 root authorized_keys，避免用户 key
-  # 泄露后直接获得 root 远程登录能力。
+  # 不把主用户 SSH 公钥注入 root authorized_keys（公钥由激活钩子从私钥推导），
+  # 避免用户 key 泄露后直接获得 root 远程登录能力。
   services.openssh.settings = {
     PasswordAuthentication = false;
     KbdInteractiveAuthentication = false;

@@ -41,16 +41,14 @@
       ### SSH 用户密钥 (id_ed25519 私钥 + 公钥)
       # ssh.nix 激活钩子再生 ~/.ssh/id_ed25519{,.pub}: 重装/换机一份 secrets
       # 恢复全部身份。私钥 YAML 块标量多行存储 (同 mihomo-subscription-url 先例)。
-      # 同一 defaultSopsFile 还包含 host key 恢复字段（host-* / ssh-mldsa44-ed25519），
+      # 同一 defaultSopsFile 还包含 host key 恢复字段（host-ssh-ed25519），
       # 仅供 restore-install.sh 用 --extract 读取，不在这里声明，避免写进用户 ~/.ssh。
       ssh-id-ed25519 = {
         owner = config.mainUser;
         mode = "0400";
       };
-      ssh-id-ed25519-pub = {
-        owner = config.mainUser;
-        mode = "0644";
-      };
+      # ssh-id-ed25519-pub 不入 secrets (可推导)：authorized_keys 注入与 ssh.nix
+      # 各自用 ssh-keygen -y 现场推导 (2027-01-02 层级 3 精简)
 
       ### 主用户密码 (明文, sops 加密保护)
       # users.nix 激活时 mkpasswd 转 yescrypt 哈希注入 /etc/shadow (secrets 保持明文可维护)
@@ -147,13 +145,17 @@
     };
   };
 
-  # ssh-id-ed25519-pub 只注入 mainUser 的 ~/.ssh/authorized_keys。
+  # 用户 SSH 公钥 (从 ssh-id-ed25519 私钥推导) 只注入 mainUser 的 ~/.ssh/authorized_keys。
   # root SSH 已由 services.nix 的 PermitRootLogin="no" 关闭，不再把用户 key
   # 注入 /root；激活时顺手移除历史上由本机制加入 root 的当前 key（迁移）。
   # secret 缺失 (首装未初始化) 静默跳过。
   system.activationScripts.ssh-authorized-keys =
     lib.stringAfter [ "users" "var" "setupSecrets" ] ''
-      PUB="$(${pkgs.coreutils}/bin/cat /run/secrets/ssh-id-ed25519-pub 2>/dev/null || true)"
+      # pub 不入 secrets (可推导)：由私钥推导；推导失败 = 私钥损坏，按缺失跳过
+      PUB=""
+      if [ -r /run/secrets/ssh-id-ed25519 ]; then
+        PUB="$(${pkgs.openssh}/bin/ssh-keygen -y -f /run/secrets/ssh-id-ed25519 2>/dev/null || true)"
+      fi
       if [ -n "$PUB" ]; then
         # 迁移清理: 旧版本把同一把 key 注入 root；只删除当前 secret 对应的行，
         # 保留 root authorized_keys 里其它人工添加的 key。
