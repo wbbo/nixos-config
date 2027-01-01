@@ -16,13 +16,13 @@
 适用于旧机退役、新机继承旧 host key。前提：Live ISO 已 clone 仓库，P0 已解包。
 
 ```bash
-sudo ./scripts/restore-install.sh \
+sudo ./build.sh \
   --p0 /path/to/nixos-p0-backup \
   --disk /dev/nvme0n1 \
   --desktop
 ```
 
-脚本会校验 P0 的 `SHA256SUMS`、恢复 host key/`local.nix`，再通过 `build.sh` 调用 `install.sh`；覆盖前要求输入 `RESTORE`，失败会回滚。它不生成新 host key，也不改 `.sops.yaml`。默认 headless；只校验可加 `--check-only`。
+`build.sh` 在 Live 环境检测到 `--p0` 即转入 `scripts/restore-install.sh`（直接调用该脚本等价）：校验 P0 的 `SHA256SUMS`、恢复 host key/`local.nix`，再通过 `build.sh` 调用 `install.sh`；覆盖前要求输入 `RESTORE`，失败会回滚。它不生成新 host key，也不改 `.sops.yaml`。默认 headless；只校验可加 `--check-only`。
 
 ### 全新安装/新 host key
 

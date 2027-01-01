@@ -33,7 +33,8 @@ usage() {
   - 只在 Live ISO 下执行实际恢复；--check-only 可随时运行。
   - P0 必须包含 host-ssh/、local/local.nix 和 SHA256SUMS。
   - 本脚本不生成新 host key，也不执行 sops updatekeys。
-  - Live 下 build.sh 会自动转发到 install.sh；日常环境不会进入安装流程。
+  - Live 下 build.sh 会自动转发：带 --p0 转到本脚本，否则转 install.sh；
+    日常环境 build.sh 会直接拒绝 --p0 并给出本脚本用法。
   - 与 install.sh 的固化范围一致：只恢复 ed25519 + rsa host key；
     mldsa44 host key 保留在 P0，不参与安装。
 EOF
