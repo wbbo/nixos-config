@@ -1,5 +1,8 @@
 # 系统级程序与软件包 (基础 profile; 桌面专用包见 desktop-packages.nix)
-{ pkgs, profile ? "headless", ... }:
+# profile 分层 (2027-01 minimal 精简): minimal 只留最小可维护集 ——
+# 硬件巡检 (lspci/lsusb) / 取回文件 (curl) / btrfs 根文件系统维护 / ping;
+# CLI 增强与多媒体工具全部归非 minimal (与 HM 层同界)。
+{ pkgs, lib, profile ? "headless", ... }:
 {
   ### /bin/bash 兼容链
   # NixOS 的根上只有 /bin/sh (指向 bash-interactive 的 sh), 没有 /bin/bash。
@@ -16,39 +19,47 @@
     # git-lfs: 装包 + /etc/gitconfig 自动写 filter.lfs。
     # package 换 git.override: svnSupport 加 git svn 子命令; withLibsecret
     # 加凭据助手; withSsh 硬编码 ssh 路径。与 HM programs.git 同一 store 路径。
+    # minimal 只留裸 git —— svn/libsecret 各自拖 perl、subversion、glib 等大闭包。
     git = {
       enable = true;
-      lfs.enable = true;
-      package = pkgs.git.override {
-        svnSupport = true;
-        withLibsecret = true;
-        withSsh = true;
-      };
+      lfs.enable = profile != "minimal";
+      package =
+        if profile == "minimal"
+        then pkgs.git
+        else pkgs.git.override {
+          svnSupport = true;
+          withLibsecret = true;
+          withSsh = true;
+        };
     };
   };
 
   ### 基础系统工具
-  environment.systemPackages = with pkgs; [
-    pciutils
-    usbutils
-    curl
-    jq
-    yq
-    wget
-    cachix
-    btrfs-progs
+  environment.systemPackages = with pkgs;
+    # minimal 保留: 最小可维护集
+    [
+      pciutils   # lspci: 硬件巡检
+      usbutils   # lsusb: 外设巡检
+      curl       # 取回文件/脚本 (nix 自带 curl 仅内部用)
+      btrfs-progs # 根文件系统是 btrfs (disko), 维护必备
+      iputils    # ping
+    ]
+    ++ lib.optionals (profile != "minimal") [
+      jq
+      yq
+      wget
+      cachix
 
-    # CLI / 终端增强
-    ffmpeg-full
-    starship
-    cmatrix
-    yazi                         # TUI 文件管理器
-    tmux                         # 终端复用
-    libva-utils                  # vainfo: 硬件解码诊断
+      # CLI / 终端增强
+      ffmpeg-full
+      starship
+      cmatrix
+      yazi                         # TUI 文件管理器
+      tmux                         # 终端复用
+      libva-utils                  # vainfo: 硬件解码诊断
 
-    # 无线 / 网络诊断
-    iw
-    dnsutils
-    iputils
-  ];
+      # 无线 / 网络诊断
+      iw
+      dnsutils
+    ];
 }

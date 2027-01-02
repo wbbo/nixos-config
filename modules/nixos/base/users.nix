@@ -3,7 +3,7 @@
 # 注意: update-users-groups.pl 对 hashedPasswordFile 的内容原样写入 shadow 不再哈希,
 # 必须喂哈希 —— passwordFile 选项在 nixpkgs 26.05 已是 hashedPasswordFile 的废弃别名,
 # 喂明文会导致明文落入 /etc/shadow 且 pam 验证失败 (root+主用户全部锁死)。
-{ pkgs, config, profile ? "headless", ... }:
+{ pkgs, config, lib, profile ? "headless", ... }:
 {
   # 完全声明式密码管理: 每次激活强制覆盖 shadow 哈希
   # (手动 passwd 改的会被回写; 改密码 = 编辑 secrets → rebuild)
@@ -58,6 +58,9 @@
       "input"
       "video"
       # 不加入 docker 组：docker 组等价 root，日常用 sudo docker。
+      # kvm/libvirtd 组由 vm/libvirt.nix 声明 —— 该模块 minimal 裁掉后组不存在,
+      # extraGroups 引用未声明组会直接求值失败, 故同步按档位裁剪 (2027-01)。
+    ] ++ lib.optionals (profile != "minimal") [
       "kvm"
       "libvirtd"
     ];

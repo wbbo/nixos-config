@@ -9,6 +9,7 @@
   config,
   lib,
   pkgs,
+  profile ? "headless",
   gitUserName,
   gitUserEmail,
   ...
@@ -21,19 +22,19 @@
   # (gh 的认证不在本文件: ~/.config/gh/hosts.yml 由 modules/nixos/security/secrets.nix
   #  的 sops.templates."gh-hosts.yml" 声明式渲染, 模板值不进 /nix/store;
   #  glab 未做同样处理 —— GitLab 暂未使用)
-  home.packages = with pkgs; [
+  home.packages = lib.optionals (profile != "minimal") (with pkgs; [
     gitui
     subversion
     git-filter-repo
     gh
     glab
-  ];
+  ]);
 
   # delta: 语法高亮 diff pager (enableGitIntegration 自动写 core.pager
   # + interactive.diffFilter 到 ~/.gitconfig, git diff/log 彩色分页)
   programs.delta = {
-    enable = true;
-    enableGitIntegration = true;
+    enable = profile != "minimal";
+    enableGitIntegration = profile != "minimal";
   };
 
   programs.git = {
@@ -42,22 +43,25 @@
     # 凭据助手 (withLibsecret, HTTPS 凭据存 GNOME keyring) + withSsh (硬编码
     # ssh 路径, maintenance timer 等 systemd 单元环境不依赖 PATH 找 ssh):
     # 替换默认 git 包。与 packages.nix 系统层参数一致 → 同一 store 路径。
-    package = pkgs.git.override {
-      svnSupport = true;
-      withLibsecret = true;
-      withSsh = true;
-    };
+    package =
+      if profile == "minimal"
+      then pkgs.git
+      else pkgs.git.override {
+        svnSupport = true;
+        withLibsecret = true;
+        withSsh = true;
+      };
     # git maintenance 后台维护 (prefetch/commit-graph/gc): 大仓库
     # status/log 明显提速; systemd user timers 默认 hourly/daily/weekly
     maintenance = {
-      enable = true;
+      enable = profile != "minimal";
       repositories = [
         "${config.home.homeDirectory}/code/nixos-config"
       ];
     };
     # 注册 filter.lfs.* 并安装 git-lfs；全局 ~/.config/git/config 只读，
     # git lfs install 无法自行写入（仓库级已用 --local 兜底）
-    lfs.enable = true;
+    lfs.enable = profile != "minimal";
     # git 身份经 include 注入 (文件由激活钩子从 /run/secrets 生成);
     # 文件缺失时 git 静默忽略 include, 首装未初始化 secrets 也不报错
     includes = [
@@ -76,10 +80,13 @@
     };
     pull.rebase = true;
     push.autoSetupRemote = true;
-    core.editor = "nvim";
     # 换行符: 检出不转换, 提交时 CRLF → LF (core.autocrlf=input)
     core.autocrlf = "input";
     diff.algorithm = "histogram";
+  } // lib.optionalAttrs (profile != "minimal") {
+    # nvim / libsecret 仅非 minimal 存在: minimal 下 git 编辑器回落 vi,
+    # HTTPS 凭据不走 keyring (凭据助手包已被裁)。
+    core.editor = "nvim";
     # HTTPS 凭据存 GNOME keyring (withLibsecret 构建的 git-credential-libsecret);
     # SSH 协议仓库不受影响
     credential.helper = "libsecret";
