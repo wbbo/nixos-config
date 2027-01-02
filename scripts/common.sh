@@ -306,6 +306,17 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
     # 防火墙放行供 LAN 访问面板/代理 (Live CD 只读, 只能运行时 iptables)
     export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890
     export no_proxy=localhost,127.0.0.1
+    # nix-daemon 不继承 shell 环境 —— 也显式指向本机 mihomo (daemon 才真正
+    # 执行二进制替换与源码拉取; 只靠 TUN/DNS 是兜底不是保证, 更不能依赖宿主机
+    # 外部代理)。调用点均在首次 nix 调用前, restart 不会打断进行中的任务。
+    if systemctl set-environment http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890 \
+         HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 \
+         no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1 2>/dev/null \
+       && systemctl restart nix-daemon 2>/dev/null; then
+      info_t "nix-daemon 代理已指向本机 mihomo (127.0.0.1:7890)" "nix-daemon proxy pointed at local mihomo (127.0.0.1:7890)"
+    else
+      warn_t "nix-daemon 代理注入失败 (TUN 兜底仍可用)" "failed to inject nix-daemon proxy (TUN fallback still applies)"
+    fi
     info_t "TUN 透明代理已接管 (实测全链 200), 环境变量作冗余兜底 (7890, no_proxy=localhost)" "TUN transparent proxy active (verified 200); env vars kept as fallback (7890, no_proxy=localhost)"
   fi
 fi
@@ -325,6 +336,11 @@ setup_nix_mirror() {
   export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 }substituters = https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store https://mirrors.ustc.edu.cn/nix-channels/store https://cache.nixos.org"
   info_t "无自带 mihomo: 启用国内 nix 镜像 (TUNA/USTC substituters)" "no bundled mihomo: enabling CN nix mirrors (TUNA/USTC substituters)"
+  # daemon 才真正执行替换下载且不继承 shell env —— 同步注入 its NIX_CONFIG
+  if systemctl set-environment NIX_CONFIG="substituters = https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store https://mirrors.ustc.edu.cn/nix-channels/store https://cache.nixos.org" 2>/dev/null \
+     && systemctl restart nix-daemon 2>/dev/null; then
+    info_t "nix-daemon substituters 已切国内镜像" "nix-daemon substituters switched to CN mirrors"
+  fi
 
   local tarball=/tmp/nixpkgs-mirror.tar.xz dir=/tmp/nixpkgs-mirror
   if ! command -v curl >/dev/null 2>&1; then
