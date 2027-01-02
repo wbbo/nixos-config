@@ -565,6 +565,8 @@ fi
 # 阶段 2.5: git 验证 (防呆: 确认硬件配置已被 git 跟踪)
 # ============================================================================
 # path fetcher (path:) 直接读工作区, 因此未跟踪的 local.nix 也能参与安装;
+# (对比: `nix eval .#…` 走 Git 树快照会忽略未跟踪的 local.nix,
+#  mainUser 回落 "user" —— 手工求值排查请也用 path: 引用对齐构建语义)
 # 此处检查仅作防护: hardware-configuration.nix 必须是 tracked 文件 (仓库模板自带),
 # 若缺失说明适配未生成或仓库不完整。
 if [ ! -d "$SCRIPT_DIR/.git" ]; then

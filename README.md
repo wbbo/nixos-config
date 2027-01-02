@@ -67,7 +67,7 @@ T=$(mktemp -d) && nix --extra-experimental-features 'nix-command flakes' \
 ./build.sh --minimal       # 最小层
 ```
 
-`build.sh` 使用 `path:` 引用仓库，会纳入未跟踪的 `local.nix`；裸 `nixos-rebuild --flake .#nixos` 会忽略它。
+`build.sh` 使用 `path:` 引用仓库，会纳入未跟踪的 `local.nix`；裸 `nixos-rebuild --flake .#nixos` 与 `nix eval .#…` 走 Git 树快照，会忽略它（`local.nix` 被 gitignore；此时 `mainUser` 回落 `user` 等默认值，求值结果与最终产物不一致）。在仓库里做手工求值/排查请同样用 `nix eval "path:$PWD#…"` 对齐语义。
 
 编辑 secrets：
 

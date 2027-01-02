@@ -342,4 +342,6 @@ CONFIG_NAME="$HOST_NAME"
 # 构建用适配后的工作区文件; 退出时由上方 trap 还原 (系统已固化)
 # 用 path: 引用而不是 Git 树，确保未跟踪但本机保留的 hostName/mainUser
 # （hosts/default/local.nix）也参与求值；本地文件不会进入 Git。
+# 注意: 裸 `nix eval .#…` / `nixos-rebuild --flake .#…` 走 Git 树快照, 未跟踪的
+# local.nix 不参与 (mainUser 回落 "user" 等默认值) —— 手工排查请也用 path: 引用。
 sudo nixos-rebuild switch --flake "path:${SCRIPT_DIR}#${CONFIG_NAME}" "${REBUILD_ARGS[@]}"

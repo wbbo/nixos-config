@@ -42,6 +42,8 @@ systemctl --user --failed && journalctl --user -u <unit>  # 切换后检查用�
 
 无需单独执行 `home-manager switch`：HM 已通过 NixOS 模块集成；`build.sh` 负责构建期 swap/resume 适配的备份与还原，`hardware-configuration.nix` 保持安装时生成的静态内容。
 
+注意：`hosts/default/local.nix` 未跟踪（gitignore）。`build.sh` / `install.sh` 用 `path:` 引用仓库，会纳入它；裸 `nixos-rebuild --flake .#…` 与 `nix eval .#…` 走 Git 树快照会**忽略**未跟踪的 `local.nix`（`mainUser` 回落 `user` 等默认值）。手工求值排查请用 `nix eval "path:$PWD#…"` 对齐构建语义。
+
 ## Code Conventions & Common Patterns
 
 - **Nix**：2 空格缩进；注释与文档用简体中文，复杂逻辑写清「为什么」（含日期与实测证据）。文件名与用途一致（`modules/home/programs/git.nix`、`modules/nixos/net/networking.nix`）；文件/单元用 kebab-case（`magpie-install-codex.service`），选项用 camelCase（`mainUser`、`dataDisk`、`mihomo-ui`），程序模块为 `modules/home/programs/<tool>.nix`。
