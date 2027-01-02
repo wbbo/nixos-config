@@ -98,6 +98,15 @@
       "${hostName}-headless" = mkNixos "headless" [ ];
       # 最小层: 仅 git/ssh/bash 等系统必需 (测试 VM / 纯服务器, 安装最快)
       "${hostName}-minimal" = mkNixos "minimal" [ ];
+      # 自建安装 ISO: key-only root ssh 的零人工安装入口 (构建/用法见
+      # hosts/default/install-iso.nix 头注释) —— 不读 local.nix/configuration.nix
+      "${hostName}-install-iso" = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = [
+          "${inputs.nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
+          ./hosts/${hostDir}/install-iso.nix
+        ];
+      };
     };
   };
 
