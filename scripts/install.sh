@@ -182,8 +182,12 @@ if [ "$MEM_MB" -lt 7680 ]; then
   [ "$ZRAM_MB" -lt 512 ] && ZRAM_MB=512
   if modprobe zram 2>/dev/null; then
     [ -e /dev/zram0 ] && { swapoff /dev/zram0 2>/dev/null || true; echo 1 > /sys/block/zram0/reset 2>/dev/null || true; }
+    # 对齐装机后 NixOS zramSwap 的参数 (nixpkgs 默认): algorithm=zstd, priority=5。
+    # comp_algorithm 必须在 disksize 之前写 (初始化后内核拒改 EBUSY);
+    # 旧内核无 zstd 时写失败回退内核默认, 不阻断。
+    [ -e /sys/block/zram0/comp_algorithm ] && echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true
     [ -e /sys/block/zram0/disksize ] && { echo "${ZRAM_MB}M" > /sys/block/zram0/disksize 2>/dev/null || true; }
-    mkswap /dev/zram0 2>/dev/null && swapon /dev/zram0 && info_t "zram swap 已启用 (${ZRAM_MB}M)" "zram swap enabled (${ZRAM_MB}M)" \
+    mkswap /dev/zram0 2>/dev/null && swapon -p 5 /dev/zram0 && info_t "zram swap 已启用 (${ZRAM_MB}M, zstd, prio 5)" "zram swap enabled (${ZRAM_MB}M, zstd, prio 5)" \
       || warn_t "zram 启用失败, 继续安装" "zram setup failed; continuing"
   else
     warn_t "zram 模块加载失败, 继续安装" "zram module load failed; continuing"
