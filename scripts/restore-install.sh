@@ -111,6 +111,10 @@ done
 
 [ "$(id -u)" -eq 0 ] || die_t "请使用 sudo 运行" "run with sudo"
 
+# host key 解密要 nix shell 拉 sops/ssh-to-age/openssh (~49MB, cache.nixos.org);
+# 仓库自带 mihomo 可用时提前拉起代理 (等到 install.sh 阶段才起就晚了, 直连很慢)。
+setup_install_mihomo
+
 BACKUP_KEY="$(readlink -f "$BACKUP_KEY")"
 [ -f "$BACKUP_KEY" ] || die_t "备份私钥不存在: $BACKUP_KEY（先运行 mihomo/key.sh）" "backup private key not found: $BACKUP_KEY (run mihomo/key.sh first)"
 [ -r "$BACKUP_KEY" ] || die_t "备份私钥不可读: $BACKUP_KEY" "backup private key unreadable: $BACKUP_KEY"
