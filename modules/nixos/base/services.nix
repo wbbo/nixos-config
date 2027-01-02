@@ -91,5 +91,17 @@ in
     # 文档产物 (nixos 手册 HTML + man 页 + nix manual, 实测 ~70 MiB) 在
     # 最小安装层没有查阅场景; nixos-rebuild 也不依赖它们。
     documentation.enable = false;
+    # registry 的 nixpkgs 条目改指上游 —— NixOS 默认写成 build 时的本地
+    # store 路径引用, 会把整份 nixpkgs 源码树 (~208 MiB) 内嵌进每个系统
+    # 闭包 (实测链路: toplevel → etc → etc-nix-registry.json → source)。
+    # 指向 GitHub 后 registry.json 只存文本引用; 代价是 nixpkgs#… 这类
+    # 临时求值走上游分支而非与配置同源的 pin, minimal (测试 VM/纯服务器)
+    # 可接受。headless/desktop 保留默认以维持 "配置与 registry 同源"。
+    nix.registry.nixpkgs.to = {
+      type = "github";
+      owner = "NixOS";
+      repo = "nixpkgs";
+      ref = "nixos-26.11";
+    };
   };
 }
