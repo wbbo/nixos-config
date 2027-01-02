@@ -22,7 +22,7 @@ sudo ./build.sh \
   --desktop
 ```
 
-Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`：解密 secrets.yaml、恢复 host key，用仓库 `local.nix` 经 `install.sh` 安装；清盘前在 `install.sh` 要求完整输入设备名或 `YES` 确认，失败回滚；不生成新 host key、不改 `.sops.yaml`。默认 headless（`--minimal` 更精简），`--check-only` 只校验（底层脚本仅供调试）。
+Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`：解密 secrets.yaml、恢复 host key，用仓库 `local.nix` 经 `install.sh` 安装；清盘前在 `install.sh` 做 `[n/Y]` 确认（回车默认 Y），失败回滚；不生成新 host key、不改 `.sops.yaml`。默认 headless（`--minimal` 更精简），`--check-only` 只校验（底层脚本仅供调试）。
 
 ### 全新安装/新 host key
 
@@ -57,7 +57,7 @@ T=$(mktemp -d) && nix --extra-experimental-features 'nix-command flakes' \
 ./build.sh -d /dev/nvme0n1 --minimal # 最小层 (最快)
 ```
 
-`build.sh` 会显示磁盘型号并要求完整输入设备路径或 `YES`；没有 `-f` 静默跳过。清盘前会预检 `mainUser` 和 secrets。
+`build.sh` 会显示磁盘型号并做 `[n/Y]` 确认（回车默认 Y）；没有 `-f` 静默跳过。清盘前会预检 `mainUser` 和 secrets。
 
 ## 日常维护
 

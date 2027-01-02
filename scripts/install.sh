@@ -238,18 +238,22 @@ echo ""
 warn_t "即将清空 $DISK 全盘数据!" "WARNING: ALL DATA on $DISK will be DESTROYED!"
 lsblk -o NAME,SIZE,TRAN,MODEL,SERIAL "$REAL_DISK"
 echo ""
-# 必须输入完整设备路径或 YES; 回车不再默认放行。read 失败 (非交互 EOF)
-# 一律取消 —— 全盘 wipe 不允许无人值守静默触发。
+# (2027-01) n/Y 确认: 回车 (默认) 或 y/Y 确认清空; n/N 或其他输入取消;
+# read 失败 (非交互 EOF) 一律取消 —— 全盘 wipe 不允许无人值守静默触发。
 if tty_is_vt; then
-  printf "Type the FULL device path %s (or YES) to CONFIRM wiping ALL data, anything else cancels: " "$DISK"
+  printf "Confirm wiping ALL data on %s? [n/Y] " "$DISK"
 else
-  printf "确认清空请完整输入 %s (或 YES), 其他任意输入取消: " "$DISK"
+  printf "确认清空 %s 全盘数据？[n/Y] " "$DISK"
 fi
-if read -r confirm && { [ "$confirm" = "$DISK" ] || [ "$confirm" = "$REAL_DISK" ] || [ "$confirm" = "YES" ]; }; then
-  :
-else
-  info_t "已取消" "Cancelled"; exit 0
+confirm=""
+if ! read -r confirm; then
+  info_t "已取消 (非交互 stdin, 清盘需显式确认)" "Cancelled (non-interactive stdin; wipe requires explicit confirmation)"
+  exit 0
 fi
+case "$confirm" in
+  ""|y|Y) : ;;
+  *) info_t "已取消" "Cancelled"; exit 0 ;;
+esac
 
 # ============================================================================
 # 阶段 1: 环境准备
