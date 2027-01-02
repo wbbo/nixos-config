@@ -169,13 +169,14 @@ info_t "[1/4] 环境检查" "[1/4] Environment check"
 MEM_MB=$(grep MemTotal /proc/meminfo | awk '{print int($2/1024)}' 2>/dev/null || echo 4096)
 info_t "可用内存: ${MEM_MB}M" "Available memory: ${MEM_MB}M"
 
+# 低内存机 (<7.5G) 直接创建安装期 zram swap —— 不打印"内存不足"警告。
+# 与装机后系统的 zramSwap (50% 内存) 同一机制: 这里建的是 Live 会话里的那份,
+# 重启进新系统后由 zramSwap 配置重建, 功能上是常驻需求 (不是多余的"临时"物)。
+# 阈值 7680 (而非 8192): 8G 整内存机不建 (8192 ≥ 7680), 7.5-8G 之间也不建
+# —— 留 0.5G 余量, 与下方 max-jobs/tmpfs 的 8192 低内存分档各有语义。
+# zram 大小按内存 50% 缩放 (与系统 zramSwap 50% 一致), 上下限钳制:
+# 下限 512M 保证最小可用; 上限 4G 防大内存机上喧宾夺主 (系统还有与内存等大的 swapfile 兜底)
 if [ "$MEM_MB" -lt 7680 ]; then
-  warn_t "内存不足 7.5G (7680M), 创建临时 zram" "RAM < 7.5G (7680M); creating temp zram swap"
-  # zram 阈值 7680 (而非 8192): 8G 整内存机不建 (8192 ≥ 7680), 7.5-8G 之间
-  # 也不建 —— 留 0.5G 余量, 与下方 max-jobs/tmpfs 的 8192 低内存分档各有
-  # 语义 (zram 更保守: 不足 7.5G 才需要压缩交换兜底)。
-  # zram 大小按内存 50% 缩放 (与系统 zramSwap 50% 一致), 上下限钳制:
-  # 下限 512M 保证最小可用; 上限 4G 防大内存机上喧宾夺主 (系统还有与内存等大的 swapfile 兜底)
   ZRAM_MB=$((MEM_MB / 2))
   [ "$ZRAM_MB" -gt 4096 ] && ZRAM_MB=4096
   [ "$ZRAM_MB" -lt 512 ] && ZRAM_MB=512
