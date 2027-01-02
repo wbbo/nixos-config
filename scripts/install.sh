@@ -272,7 +272,7 @@ if [ -z "${GITHUB_TOKEN:-}" ] && [ -f "$SCRIPT_DIR/secrets/secrets.yaml" ] \
   chmod 600 "$AGE_KEY"
   info_t "尝试从 secrets.yaml 解密 GitHub token (host key, 超时 10 分钟)..." "Trying to decrypt github token from secrets.yaml (host key, 10min timeout)..."
   if ! GITHUB_TOKEN="$(timeout 600 nix --extra-experimental-features "nix-command flakes" \
-      shell nixpkgs#sops nixpkgs#ssh-to-age -c sh -c "
+      shell "${NIXPKGS_REF:-nixpkgs}#sops" "${NIXPKGS_REF:-nixpkgs}#ssh-to-age" -c sh -c "
       ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key > '$AGE_KEY' 2>/dev/null
       cd /tmp && SOPS_AGE_KEY_FILE='$AGE_KEY' sops -d '$SCRIPT_DIR/secrets/secrets.yaml' 2>/dev/null
     " 2>/dev/null | sed -n 's/^github-token:[[:space:]]*//p' | tr -d '"' | head -1)"; then
@@ -331,7 +331,7 @@ preflight_secrets() {
   chmod 600 "$age_key" "$dec"
   info_t "清盘前预检 secrets.yaml (完整 sops 解密, 超时 10 分钟)..." "Pre-wipe secrets.yaml check (full sops decrypt, 10min timeout)..."
   if ! timeout 600 nix --extra-experimental-features "nix-command flakes" \
-      shell nixpkgs#sops nixpkgs#ssh-to-age -c sh -c "
+      shell "${NIXPKGS_REF:-nixpkgs}#sops" "${NIXPKGS_REF:-nixpkgs}#ssh-to-age" -c sh -c "
       ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key > '$age_key' 2>/dev/null
       cd /tmp && SOPS_AGE_KEY_FILE='$age_key' sops -d '$sec' > '$dec' 2>/dev/null
     "; then

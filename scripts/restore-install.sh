@@ -131,7 +131,7 @@ extract_host_keys() {
   local outdir="$1"
   install -d -m700 "$outdir"
   nix --extra-experimental-features 'nix-command flakes' \
-    shell nixpkgs#sops nixpkgs#ssh-to-age nixpkgs#openssh --command bash -c '
+    shell "${NIXPKGS_REF:-nixpkgs}#sops" "${NIXPKGS_REF:-nixpkgs}#ssh-to-age" "${NIXPKGS_REF:-nixpkgs}#openssh" --command bash -c '
       set -euo pipefail
       outdir=$1
       backup_key=$2

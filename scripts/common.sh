@@ -309,4 +309,47 @@ if [ -x "$MIHOMO_DIR/mihomo" ]; then
     info_t "TUN 透明代理已接管 (实测全链 200), 环境变量作冗余兜底 (7890, no_proxy=localhost)" "TUN transparent proxy active (verified 200); env vars kept as fallback (7890, no_proxy=localhost)"
   fi
 fi
+  # 无自带 mihomo (或拉起失败): 国内镜像兜底 (substituters 镜像 + nixpkgs 源镜像)
+  if [ "${export_use_mihomo:-0}" != 1 ]; then
+    setup_nix_mirror
+  fi
+}
+
+# ---- 国内镜像兜底 (2027-01): 无自带 mihomo 时的加速路径 ----
+# substituters 走 TUNA/USTC 的 nix-channels store 镜像 (cache.nixos.org 的国内
+# 镜像, 签名相同); nixpkgs 源走 TUNA 的 nixexprs.tar.xz (免 GitHub 直连), 成功
+# 后导出 NIXPKGS_REF=path:<目录> 供 nix shell "$NIXPKGS_REF#sops" 使用。
+# 注意: flake.lock 里的 github 输入 (disko/sops-nix/HM 等) 仍需直连 GitHub 或
+# 代理 —— 镜像只加速二进制缓存与 nixpkgs 源, 不能完全替代代理。
+setup_nix_mirror() {
+  export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
+}substituters = https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store https://mirrors.ustc.edu.cn/nix-channels/store https://cache.nixos.org"
+  info_t "无自带 mihomo: 启用国内 nix 镜像 (TUNA/USTC substituters)" "no bundled mihomo: enabling CN nix mirrors (TUNA/USTC substituters)"
+
+  local tarball=/tmp/nixpkgs-mirror.tar.xz dir=/tmp/nixpkgs-mirror
+  if ! command -v curl >/dev/null 2>&1; then
+    warn_t "无 curl, 跳过镜像 nixpkgs 源 (仅 substituters 生效)" "no curl; skipping mirror nixpkgs source (substituters still active)"
+    return 0
+  fi
+  local url ok=""
+  for url in \
+    https://mirrors.tuna.tsinghua.edu.cn/nix-channels/nixpkgs-unstable/nixexprs.tar.xz \
+    https://mirrors.ustc.edu.cn/nix-channels/nixpkgs-unstable/nixexprs.tar.xz; do
+    if curl -fsSL --connect-timeout 10 --max-time 300 -o "$tarball" "$url" 2>/dev/null; then
+      ok=1; break
+    fi
+  done
+  if [ -n "$ok" ] && rm -rf "$dir" && mkdir -p "$dir" && tar -xf "$tarball" -C "$dir" 2>/dev/null; then
+    local fdir
+    fdir=$(find "$dir" -maxdepth 2 -name flake.nix -printf '%h\n' 2>/dev/null | head -1)
+    if [ -n "$fdir" ]; then
+      export NIXPKGS_REF="path:$fdir"
+      info_t "nixpkgs 源已从国内镜像就位: $fdir" "nixpkgs source ready from CN mirror: $fdir"
+    else
+      warn_t "镜像 nixpkgs 包无 flake.nix, 回退默认 nixpkgs" "mirror nixpkgs tarball has no flake.nix; falling back to default nixpkgs"
+    fi
+  else
+    warn_t "国内镜像 nixpkgs 拉取失败, 回退默认 nixpkgs" "CN mirror nixpkgs fetch failed; falling back to default nixpkgs"
+  fi
+  rm -f "$tarball"
 }
