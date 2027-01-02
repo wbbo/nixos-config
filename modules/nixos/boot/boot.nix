@@ -1,5 +1,5 @@
 # 文件系统 / 休眠 / zram —— 引导时内核配置
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, profile ? "headless", ... }:
 
 let
   # 唤醒侧: 内核恢复休眠镜像早于 initrd, 只认 cmdline 的 resume=
@@ -127,8 +127,11 @@ in
   # /run/current-system/sw/bin 的软链, 规则必须写该稳定路径 (store 路径条目
   # 不生效, 已实测); ② 命令参数显式写 ""，只允许无参数调用，避免把任意参数
   # 传给脚本；③ sw/bin 由 root 独占写入，无提权风险。
-  environment.systemPackages = [ hibernateNow ];
-  security.sudo.extraRules = [
+  # minimal 档不装: hibernate-now 的 runtimeInputs 带 niri, 而它把
+  # pipewire → ffmpeg → x265 整条多媒体闭包拖进 system-path (~110 MiB);
+  # 无图形会话的机器也没有 "锁屏后休眠" 场景。
+  environment.systemPackages = lib.optionals (profile != "minimal") [ hibernateNow ];
+  security.sudo.extraRules = lib.optionals (profile != "minimal") [
     {
       users = [ config.mainUser ];
       commands = [

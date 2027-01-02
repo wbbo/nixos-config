@@ -43,9 +43,11 @@
     # 凭据助手 (withLibsecret, HTTPS 凭据存 GNOME keyring) + withSsh (硬编码
     # ssh 路径, maintenance timer 等 systemd 单元环境不依赖 PATH 找 ssh):
     # 替换默认 git 包。与 packages.nix 系统层参数一致 → 同一 store 路径。
+    # minimal 用 gitMinimal: pkgs.git 拖 python3 (git-p4) 与 perl 闭包,
+    # 与系统层 packages.nix 同一选择 → 同一 store 路径。
     package =
       if profile == "minimal"
-      then pkgs.git
+      then pkgs.gitMinimal
       else pkgs.git.override {
         svnSupport = true;
         withLibsecret = true;

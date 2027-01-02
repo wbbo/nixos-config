@@ -87,5 +87,9 @@ in
     # blueman: GTK 蓝牙管理器/托盘 —— 依赖图形会话与 hardware.bluetooth
     # (仅 desktop-hardware.nix 启用), headless 上是死重, 二轮收紧到 desktop (2027-01)。
     services.blueman.enable = true;
+  } // lib.optionalAttrs (profile == "minimal") {
+    # 文档产物 (nixos 手册 HTML + man 页 + nix manual, 实测 ~70 MiB) 在
+    # 最小安装层没有查阅场景; nixos-rebuild 也不依赖它们。
+    documentation.enable = false;
   };
 }

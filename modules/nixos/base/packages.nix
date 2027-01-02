@@ -19,13 +19,14 @@
     # git-lfs: 装包 + /etc/gitconfig 自动写 filter.lfs。
     # package 换 git.override: svnSupport 加 git svn 子命令; withLibsecret
     # 加凭据助手; withSsh 硬编码 ssh 路径。与 HM programs.git 同一 store 路径。
-    # minimal 只留裸 git —— svn/libsecret 各自拖 perl、subversion、glib 等大闭包。
+    # minimal 用 gitMinimal —— pkgs.git 即使不开 svnSupport 也拖 python3
+    # (git-p4, 实测 ~137 MiB) 与 perl; gitMinimal 只保留核心 git。
     git = {
       enable = true;
       lfs.enable = profile != "minimal";
       package =
         if profile == "minimal"
-        then pkgs.git
+        then pkgs.gitMinimal
         else pkgs.git.override {
           svnSupport = true;
           withLibsecret = true;
