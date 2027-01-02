@@ -22,7 +22,7 @@ sudo ./build.sh \
   --desktop
 ```
 
-Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`：解密 secrets.yaml、恢复 host key，用仓库 `local.nix` 经 `install.sh` 安装；覆盖前要求输入 `RESTORE`，失败回滚；不生成新 host key、不改 `.sops.yaml`。默认 headless（`--minimal` 更精简），`--check-only` 只校验（底层脚本仅供调试）。
+Live 环境检测到 `--backup-key` 即转入 `scripts/restore-install.sh`：解密 secrets.yaml、恢复 host key，用仓库 `local.nix` 经 `install.sh` 安装；清盘前在 `install.sh` 要求完整输入设备名或 `YES` 确认，失败回滚；不生成新 host key、不改 `.sops.yaml`。默认 headless（`--minimal` 更精简），`--check-only` 只校验（底层脚本仅供调试）。
 
 ### 全新安装/新 host key
 

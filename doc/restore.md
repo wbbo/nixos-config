@@ -28,8 +28,8 @@ sudo ./build.sh \
 ```
 
 流程：校验 backup-key → 从 secrets.yaml 解密 ed25519 host 私钥并推导 `.pub` →
-校验 Live ISO → 列出目标盘/profile/指纹并**要求输入 `RESTORE`**（其他输入
-取消，不碰 `/etc/ssh`）→ 旧 key 备份到 `/root/restore-install-ssh-*` 后恢复 →
+校验 Live ISO → 列出目标盘/profile/指纹（不再要求 RESTORE 确认，清盘确认在
+`install.sh`：完整输入设备名或 `YES`）→ 旧 key 备份到 `/root/restore-install-ssh-*` 后恢复 →
 转 `build.sh` 安装（成功保留、失败回滚 host key）。
 
 `--check-only` 只校验不改动，任意环境可运行（Live 下也可经 `build.sh

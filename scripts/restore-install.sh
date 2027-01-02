@@ -185,11 +185,8 @@ for key in "${HOST_KEY_FILES[@]}"; do
   printf '  %s\n' "$key"
 done
 if tty_is_vt; then printf 'Will use %s\n' "$LOCAL_DEST"; else printf '将使用 %s\n' "$LOCAL_DEST"; fi
-if tty_is_vt; then printf 'Type RESTORE to continue, anything else cancels: '; else printf '输入 RESTORE 继续，其他任意输入取消: '; fi
-if ! read -r confirm || [ "$confirm" != "RESTORE" ]; then
-  info_t "已取消" "Cancelled"
-  exit 0
-fi
+# (2027-01): 移除 RESTORE 交互确认 —— 清盘确认仍在 install.sh (完整输入设备名或 YES),
+# 此处二次确认对重复操作/脚本化是冗余; 上方已打印目标盘/profile/host key 摘要。
 
 # 保留现有 host key，安装失败时用于回滚 Live 环境。
 KEY_BACKUP=""
