@@ -151,7 +151,10 @@ in {
           MIHOMO_CONFIG_PREV=/run/mihomo/config.yaml.prev
           if ! ${pkgs.diffutils}/bin/cmp -s /run/mihomo/config.yaml "$MIHOMO_CONFIG_PREV" 2>/dev/null; then
             ${pkgs.coreutils}/bin/cp /run/mihomo/config.yaml "$MIHOMO_CONFIG_PREV"
-            /run/current-system/sw/bin/systemctl try-restart mihomo
+            # 首装/重装后的第一次 switch: 单元尚未载入 systemd, try-restart
+            # 返回 5 (Unit not found), set -e 下会把整个片段甚至 switch 打爆
+            # (2027-01 minimal VM 实装实测); 对运行中的服务仍正常热重载。
+            /run/current-system/sw/bin/systemctl try-restart mihomo 2>/dev/null || true
           fi
         fi
       else

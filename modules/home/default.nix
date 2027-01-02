@@ -58,8 +58,13 @@
   # 走 dconf.settings 而非 HM gtk 模块: ~/.config/gtk-3.0/settings.ini 是
   # Noctalia 管的实体文件, 启用 gtk.enable 会撞 clobber (本仓已知雷型)。
   # 生效: 新开的 GTK 窗口即用; 已开窗口不热切。
+  # 仅 desktop 声明: dconf 写入需要 dconf-service (dconf 包内, HM dconf.enable
+  # 时才装) + dbus 会话; minimal/headless 无图形会话却拖着这条 boot 期写入,
+  # 会把 home-manager-wbb.service 卡死 (ca.desrt.dconf ServiceUnknown,
+  # 2027-01 minimal VM 实装实测), 因此非 desktop 整块关闭。
+  dconf.enable = lib.mkIf (!desktop) false;
   dconf.settings."org/gnome/desktop/interface"."cursor-theme" =
-    "catppuccin-latte-light-cursors";
+    lib.mkIf desktop "catppuccin-latte-light-cursors";
 
   # ── 用户会话语言 (D-Bus 激活路径) ──────────────────────────────────
   # 必须**在 import-environment 之后**再设一次, 否则会被它覆盖。
