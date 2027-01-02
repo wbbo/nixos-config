@@ -82,15 +82,7 @@
       };
       modules = [ ./hosts/${hostDir}/configuration.nix ] ++ extraModules;
     };
-  in {
-    packages.${system} = {
-      # 导出 disko 包: install.sh 用 `nix run .#disko` 做分区 (锁定版本, 避免拉 master 触发 403)
-      disko = inputs.disko.packages.${system}.disko;
-      # disko-install: 新版安装引擎 (format + nixos-install; 要求 >=32G 内存
-      # 且 Live 可写 store >=24G, 否则用 classic)
-      disko-install = inputs.disko.packages.${system}.disko-install;
-    };
-
+    # nixosConfigurations 绑在 let 里: outputs 导出它, checks 回归检查也引用它
     nixosConfigurations = {
       # 有桌面: 默认安装目标
       ${hostName} = mkNixos "desktop" [ ];
@@ -108,6 +100,59 @@
         ];
       };
     };
+  in {
+    packages.${system} = {
+      # 导出 disko 包: install.sh 用 `nix run .#disko` 做分区 (锁定版本, 避免拉 master 触发 403)
+      disko = inputs.disko.packages.${system}.disko;
+      # disko-install: 新版安装引擎 (format + nixos-install; 要求 >=32G 内存
+      # 且 Live 可写 store >=24G, 否则用 classic)
+      disko-install = inputs.disko.packages.${system}.disko-install;
+    };
+
+    inherit nixosConfigurations;
+
+    # eval 回归检查 (CI: nix flake check --no-build 会求值 checks, 失败直接红):
+    # 防 services.nix / git.nix 的浅合并覆盖回归 (2027-01: config 顶层 `//` 右侧
+    # 同名 `services` 键整块替换基础块 → headless/desktop 丢 openssh.enable,
+    # sshd 单元消失 22 端口 refused; git core.autocrlf 同病)。
+    # 断言用 eval 期 throw, 通过时产出空派生供 --no-build 跳过。
+    checks.${system} =
+      let
+        inherit (nixpkgs) lib;
+        cfgs = {
+          ${hostName} = nixosConfigurations.${hostName}.config;
+          "${hostName}-headless" = nixosConfigurations."${hostName}-headless".config;
+          "${hostName}-minimal" = nixosConfigurations."${hostName}-minimal".config;
+        };
+        checkOne = name: c:
+          let
+            at = path: lib.attrByPath path null c;
+            core = lib.attrByPath [ "home-manager" "users" c.mainUser "programs" "git" "settings" "core" ] { } c;
+            base = [
+              { what = "services.openssh.enable=true"; ok = at [ "services" "openssh" "enable" ] == true; }
+              { what = "services.openssh.openFirewall=false"; ok = at [ "services" "openssh" "openFirewall" ] == false; }
+              { what = "services.openssh.settings.PasswordAuthentication=false"; ok = at [ "services" "openssh" "settings" "PasswordAuthentication" ] == false; }
+              { what = "services.openssh.settings.PermitRootLogin=no"; ok = at [ "services" "openssh" "settings" "PermitRootLogin" ] == "no"; }
+              { what = "logind HandleLidSwitch=ignore"; ok = at [ "services" "logind" "settings" "Login" "HandleLidSwitch" ] == "ignore"; }
+              { what = "git core.autocrlf=input"; ok = (core.autocrlf or null) == "input"; }
+            ];
+            extra =
+              if name == "${hostName}-minimal" then
+                [ { what = "minimal 无 git core.editor (nvim 已裁)"; ok = !(core ? editor); } ]
+              else [
+                { what = "git core.editor=nvim"; ok = (core.editor or null) == "nvim"; }
+                { what = "git core.credential.helper=libsecret"; ok = lib.attrByPath [ "credential" "helper" ] null core == "libsecret"; }
+              ];
+          in
+          map (x: if x.ok then null else "${name}: ${x.what}") (base ++ extra);
+        failed = lib.filter (x: x != null) (lib.concatLists (lib.mapAttrsToList checkOne cfgs));
+      in {
+        profile-settings =
+          if failed != [ ] then
+            throw "profile 配置回归检查失败 (浅合并覆盖?):\n${lib.concatStringsSep "\n" failed}"
+          else
+            nixpkgs.legacyPackages.${system}.runCommand "profile-settings-regression-ok" { } "mkdir -p $out";
+      };
   };
 
 }
