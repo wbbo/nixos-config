@@ -138,17 +138,6 @@ in
   # minimal 档不装: hibernate-now 的 runtimeInputs 带 niri, 而它把
   # pipewire → ffmpeg → x265 整条多媒体闭包拖进 system-path (~110 MiB);
   # 无图形会话的机器也没有 "锁屏后休眠" 场景。
-  options.hibernate.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = false;
-    description = ''
-      休眠约束开关 (2027-01): false (默认) = swapfile 目标 max(RAM/2, 1G)
-      (内核休眠镜像 LZO 压缩, 常规用量放得下); true = 目标 RAM 等大 (全量
-      保守线, 内存常占满仍要保证休眠的机器)。三端统一消费: adapt-hardware.sh
-      重写 disks.nix / build.sh 漂移块 / hibernate-now 运行时检查。
-    '';
-  };
-
   environment.systemPackages = lib.optionals (profile != "minimal") [ hibernateNow ];
   security.sudo.extraRules = lib.optionals (profile != "minimal") [
     {
