@@ -564,8 +564,10 @@ sed "s|DISK_DEVICE_PLACEHOLDER|$REAL_DISK|g" "$DISKO_CFG" > "$DISKO_TMP"
 # 低内存安装期 swapfile 宽松化 (仅 MEM < 8G; 仅此副本, 原 disks.nix 不受影响):
 # 与内存等大时 3.8G 机仅 4G 磁盘 swap, 虚拟总 ~10G 偏紧, 构建峰值期换页
 # 带宽不足会拖到"看似卡死" (3.8G VM 历史症状) —— 放宽到 8G 留足虚拟空间。
-# disko 按此副本创建 → 安装期定大小即"终身"; 稳态由 adapt 维持"与内存
-# 等大"语义 (休眠只需 swap ≥ RAM, 无谓占用目标盘), 与装机后语义一致。
+# disko 按此副本创建 → 装机初始 swapfile = 8G; 稳态由**首轮 ./build.sh**
+# 的 swap 漂移块收敛 (用量 0 时自动收缩到内存等大, 并在同轮重探
+# resume_offset 写回 boot.nix/grub.cfg; 见 build.sh 方向分级注释)。
+# adapt 本身只改 disks.nix 配置, 不碰存量 swapfile。
 if [ "$MEM_MB" -lt 8192 ] && grep -q 'swap\.swapfile\.size' "$DISKO_TMP"; then
   sed_replace "s|swap\.swapfile\.size = \"[^\"]*\"|swap.swapfile.size = \"8G\"|" "$DISKO_TMP"
   info_t "低内存安装期: swapfile 放宽至 8G (虚拟内存留足)" "low-RAM install: swapfile relaxed to 8G (virtual-memory headroom)"
