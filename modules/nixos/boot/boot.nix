@@ -43,13 +43,21 @@ let
       trap 'umount "$TMP" 2>/dev/null; rmdir "$TMP"' EXIT
       mount -t btrfs -o subvol=@swap,noatime "$DEVICE" "$TMP"
 
-      # 休眠镜像至少要能装下内存；仓库默认值和直接 nixos-rebuild 都可能
-      # 留下小于内存的 swapfile（尤其换内存后）。这里在真正写入内核前
-      # 硬失败，避免写一半才因空间不足丢失会话。清理动作由 EXIT trap 完成。
+      # 休眠镜像目标按 hibernate.enable (与 adapt-hardware.sh / build.sh 漂移块
+      # 的 common.sh swap_target_g 同公式): true → RAM 等大 (全量保守线);
+      # false → max(RAM/2, 1G) (镜像 LZO 压缩, 常规用量放得下)。
+      # 在真正写入内核前硬失败，避免写一半才因空间不足丢失会话。清理动作由 EXIT trap 完成。
       MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
       SWAP_BYTES=$(stat -c %s "$TMP/swapfile")
-      if [ $((SWAP_BYTES / 1024)) -lt "$MEM_KB" ]; then
-        echo "hibernate-now: swapfile $((SWAP_BYTES / 1024 / 1024))G < RAM $((MEM_KB / 1024))G; 先运行 ./build.sh 调整 swapfile" >&2
+      HIBERNATE_FULL=${if config.hibernate.enable then "1" else "0"}
+      if [ "$HIBERNATE_FULL" = 1 ]; then
+        MIN_SWAP_KB="$MEM_KB"
+      else
+        MIN_SWAP_KB=$(( MEM_KB / 2 ))
+        [ "$MIN_SWAP_KB" -lt 1048576 ] && MIN_SWAP_KB=1048576
+      fi
+      if [ $((SWAP_BYTES / 1024)) -lt "$MIN_SWAP_KB" ]; then
+        echo "hibernate-now: swapfile $((SWAP_BYTES / 1024 / 1024))G < 目标 $((MIN_SWAP_KB / 1024 / 1024))G (hibernate.enable=${if config.hibernate.enable then "true" else "false"}); 先运行 ./build.sh 调整 swapfile" >&2
         exit 1
       fi
 
@@ -130,6 +138,17 @@ in
   # minimal 档不装: hibernate-now 的 runtimeInputs 带 niri, 而它把
   # pipewire → ffmpeg → x265 整条多媒体闭包拖进 system-path (~110 MiB);
   # 无图形会话的机器也没有 "锁屏后休眠" 场景。
+  options.hibernate.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = ''
+      休眠约束开关 (2027-01): false (默认) = swapfile 目标 max(RAM/2, 1G)
+      (内核休眠镜像 LZO 压缩, 常规用量放得下); true = 目标 RAM 等大 (全量
+      保守线, 内存常占满仍要保证休眠的机器)。三端统一消费: adapt-hardware.sh
+      重写 disks.nix / build.sh 漂移块 / hibernate-now 运行时检查。
+    '';
+  };
+
   environment.systemPackages = lib.optionals (profile != "minimal") [ hibernateNow ];
   security.sudo.extraRules = lib.optionals (profile != "minimal") [
     {

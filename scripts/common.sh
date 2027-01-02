@@ -50,6 +50,32 @@ host_dir() {
   echo "${d:-default}"
 }
 
+# ---- 休眠开关 + swapfile 目标 (2027-01) ----
+# local.nix 的 hibernate.enable (默认 false): false → 目标 max(RAM/2, 1G)
+# (内核休眠镜像 LZO 压缩, 常规用量放得下); true → 目标 = RAM 等大 (全量保守线)。
+# 三端消费 (adapt-hardware.sh 重写 disks.nix / build.sh 漂移块 / boot.nix
+# hibernate-now 运行时检查), 公式必须一致 —— 改这里即同步 bash 两端;
+# boot.nix 侧同公式硬编码 (nix 构建期拿不到 bash helper)。
+hibernate_enabled() {
+  local local_nix v
+  local_nix="$SCRIPT_DIR/hosts/$(host_dir)/local.nix"
+  [ -f "$local_nix" ] || { echo false; return; }
+  v="$(grep -oP 'hibernate\.enable[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?\K(true|false)' "$local_nix" 2>/dev/null | head -1 || true)"
+  echo "${v:-false}"
+}
+
+# swap_target_g <MEM_MB>: 按 hibernate.enable 算 swapfile 目标 GiB (整数)
+swap_target_g() {
+  local mem_mb="${1:?swap_target_g 需要 MEM_MB}"
+  if [ "$(hibernate_enabled)" = "true" ]; then
+    echo $(( (mem_mb + 1023) / 1024 ))          # ceil(RAM), 休眠全量线
+  else
+    local half=$(( (mem_mb + 2047) / 2048 ))    # ceil(RAM/2)
+    [ "$half" -lt 1 ] && half=1                 # 下限 1G
+    echo "$half"
+  fi
+}
+
 # 替换文件内容但永不改变其属主/属组 (无论 root 还是普通用户运行):
 # 已存在的文件直接截断写同一个 inode, 属主不变; 文件不存在时新建后对齐
 # 仓库根目录属主 (install.sh 全新安装场景, 其仓库属 root)。内容从 stdin 读入。

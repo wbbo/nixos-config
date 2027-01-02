@@ -47,9 +47,10 @@ if [ "$HOST_PLATFORM" != "x86_64-linux" ]; then
   die_t "当前 flake.nix 仅支持 x86_64-linux (hostPlatform=${HOST_PLATFORM:-未知}); ARM 需先增加 aarch64-linux 的 nixosConfigurations 与硬件配置" "flake.nix supports x86_64-linux only (hostPlatform=${HOST_PLATFORM:-unknown}); ARM needs its own nixosConfigurations + hardware config"
 fi
 
-# ---- 2. swapfile 大小: 与内存等大 (上取整) —— 休眠要求 swap ≥ 内存 ----
+# ---- 2. swapfile 大小: 按 hibernate.enable 目标 (common.sh swap_target_g) ----
+# false (默认): max(RAM/2, 1G); true: RAM 等大 (休眠全量线)。
 MEM_MB=$(grep MemTotal /proc/meminfo | awk '{print int($2/1024)}' 2>/dev/null || echo 4096)
-SWAP_SIZE_G=$(( (MEM_MB + 1023) / 1024 ))   # 上取整, 保证 swap ≥ RAM
+SWAP_SIZE_G=$(swap_target_g "$MEM_MB")
 
 DISKO_CFG="hosts/${HOST_DIR}/disks.nix"
 GENERATE_HARDWARE="${ADAPT_GENERATE_HARDWARE:-0}"

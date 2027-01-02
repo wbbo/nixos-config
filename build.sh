@@ -164,9 +164,9 @@ sudo -v || true
 
 # ---- swapfile 漂移检测与方向分级处理 (必须在本轮 adapt 之前执行) ----
 # swapfile 由 disko 安装时一次创建, adapt 只改配置不重建 —— 换内存后"自动
-# 跟随"是假象。目标值直接按内存等大现算 (同 adapt 公式, 不读 disks.nix:
-# 那是 adapt 改写前的旧值)。放在 adapt 前: 重建后 adapt 探测新 swapfile 的
-# resume_offset, 本次构建即带正确偏移。
+# 跟随"是假象。目标值按 hibernate.enable 现算 (common.sh swap_target_g,
+# 同 adapt 公式, 不读 disks.nix: 那是 adapt 改写前的旧值)。放在 adapt 前:
+# 重建后 adapt 探测新 swapfile 的 resume_offset, 本次构建即带正确偏移。
 # 方向分级 (危险×安全配对):
 #   目标 > 实际 (内存变大): swap < RAM → 休眠失效 (功能危险); 但 swapoff 小
 #     内容回灌大内存无 OOM → 自动重建 (安全修复)
@@ -174,7 +174,7 @@ sudo -v || true
 #     用量为 0 时 swapoff 无内容回灌、零 OOM 风险 → 自动收缩; 有内容时
 #     swapoff 回灌小内存 = OOM 风险 → 仅提示人工处理
 MEM_MB=$(grep MemTotal /proc/meminfo | awk '{print int($2/1024)}' 2>/dev/null || echo 4096)
-TARGET_SWAP_G=$(( (MEM_MB + 1023) / 1024 ))
+TARGET_SWAP_G=$(swap_target_g "$MEM_MB")
 SWAP_FILE=/swap/swapfile
 if [ -f "$SWAP_FILE" ]; then
   SWAP_ACT_G=$(stat -c %s "$SWAP_FILE" 2>/dev/null | awk '{printf "%d", $1/1073741824}')
@@ -182,7 +182,7 @@ if [ -f "$SWAP_FILE" ]; then
   SWAP_ACTIVE=0
   swapon --show=NAME --noheadings 2>/dev/null | grep -qx "$SWAP_FILE" && SWAP_ACTIVE=1
   if [ "${SWAP_ACT_G:-0}" -lt "$TARGET_SWAP_G" ]; then
-    warn_t "swapfile ${SWAP_ACT_G}G < 内存等大 ${TARGET_SWAP_G}G: 休眠将失效, 尝试自动重建" "swapfile ${SWAP_ACT_G}G < RAM-size ${TARGET_SWAP_G}G: hibernation breaks; auto-rebuilding"
+    warn_t "swapfile ${SWAP_ACT_G}G < 目标 ${TARGET_SWAP_G}G: 重新重建" "swapfile ${SWAP_ACT_G}G < target ${TARGET_SWAP_G}G: auto-rebuilding"
     SWAP_USED_M=$(swapon --show=USED --bytes --noheadings 2>/dev/null \
       | awk '{s+=$1} END{printf "%d", s/1024/1024}')
     # 可用内存直接读 /proc/meminfo MemAvailable: free 的表头随 locale 本地化
@@ -233,7 +233,7 @@ if [ -f "$SWAP_FILE" ]; then
         warn_t "swapfile 自动收缩失败 (已尝试重新挂载原文件), 请人工处理" "auto-shrink failed (re-mounted the original); fix manually"
       fi
     else
-      info_t "swapfile ${SWAP_ACT_G}G > 内存等大 ${TARGET_SWAP_G}G: 无影响 (休眠约束满足)" "swapfile ${SWAP_ACT_G}G > RAM-size ${TARGET_SWAP_G}G: no impact (hibernation constraint met)"
+      info_t "swapfile ${SWAP_ACT_G}G > 目标 ${TARGET_SWAP_G}G: 无影响 (约束满足)" "swapfile ${SWAP_ACT_G}G > target ${TARGET_SWAP_G}G: no impact (constraint met)"
       if [ "$SWAP_ACTIVE" = 1 ]; then
         info "  需回收磁盘可人工收缩 (swap 使用中 ${SWAP_FILE_USED_KB:-?}KB, 自动收缩有回灌 OOM 风险):"
       else
