@@ -60,7 +60,7 @@ hibernate_enabled() {
   local local_nix v
   local_nix="$SCRIPT_DIR/hosts/$(host_dir)/local.nix"
   [ -f "$local_nix" ] || { echo false; return; }
-  v="$(grep -oP 'hibernate\.enable[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?\K(true|false)' "$local_nix" 2>/dev/null | head -1 || true)"
+  v="$(sed 's/#.*//' "$local_nix" | grep -oP 'hibernate\.enable[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?\K(true|false)' 2>/dev/null | head -1 || true)"
   echo "${v:-false}"
 }
 

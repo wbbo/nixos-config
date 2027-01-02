@@ -34,7 +34,10 @@ INSTALL_PROFILE="${INSTALL_PROFILE:-headless}"
 # 旧流程在 nixos-install 之后才解析, 配错用户名会在已经清盘后才失败。
 LOCAL_NIX="hosts/${HOST_DIR}/local.nix"
 [ -f "$LOCAL_NIX" ] || die_t "缺少 $LOCAL_NIX (请先按 README 配置 mainUser)" "missing $LOCAL_NIX (configure mainUser in it per README first)"
-MAIN_USER="$(grep -oP 'mainUser[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?"\K[^"]+' "$LOCAL_NIX" 2>/dev/null | head -1 || true)"
+# 必须先剥注释再 grep — 模板头注释里有 `mainUser="user"` 示例, 裸 grep
+# 首个命中会解析成 "user" (2027-01 实测: 仓库被复制到 /persist/home/user/...
+# 而 nix 侧正确推出 wbb, 系统正常但 ~/code/nixos-config 凭空消失)
+MAIN_USER="$(sed 's/#.*//' "$LOCAL_NIX" | grep -oP 'mainUser[[:space:]]*=[[:space:]]*(lib\.mkForce[[:space:]]*)?"\K[^"]+' 2>/dev/null | head -1 || true)"
 [ -n "$MAIN_USER" ] || die_t "无法从 $LOCAL_NIX 解析 mainUser, 拒绝继续" "cannot parse mainUser from $LOCAL_NIX; refusing to continue"
 case "$MAIN_USER" in
   root|*[!a-z0-9_-]*) die_t "mainUser 非法: $MAIN_USER (仅允许小写字母/数字/_/-)" "invalid mainUser: $MAIN_USER (lowercase letters/digits/_/- only)" ;;
@@ -773,6 +776,10 @@ info_t "nixos-install 完成标志校验通过 (store=$STORE_N 条)" "nixos-inst
 # (首装实测: 装完 ~/code/nixos-config 凭空消失, 2302cea 引入即坏)
 mountpoint -q /mnt/persist || die_t "persist 子卷未挂载 (/mnt/persist), 仓库无法就位" "persist subvolume not mounted (/mnt/persist); cannot place repo"
 DEST="/mnt/persist/home/${MAIN_USER}/code/nixos-config"
+# 目标系统必须真的有 MAIN_USER (解析与配置不一致时暴露出来, 避免静默复制错路径)
+if ! grep -q "^${MAIN_USER}:" /mnt/etc/passwd 2>/dev/null; then
+  die_t "目标系统无用户 ${MAIN_USER} (local.nix 的 mainUser 解析异常?), 仓库未就位" "target system has no user ${MAIN_USER} (mainUser parse glitch?); repo not placed"
+fi
 if [ -d "$DEST/.git" ]; then
   # 重装场景: 目标已有仓库 (可能含用户未 push 的改动), 绝不覆盖
   warn_t "目标仓库已存在 ($DEST), 保留现有内容未覆盖" "Target repo already exists ($DEST); kept as-is"
