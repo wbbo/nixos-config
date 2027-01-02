@@ -60,6 +60,13 @@ in {
         set -gx WEBKIT_DISABLE_DMABUF_RENDERER 1
         set -gx WEBKIT_DISABLE_COMPOSITING_MODE 1
       end
+
+      # Magpie Web 长期登录 key (magpie web link 需要)。只在 shell 启动时从
+      # 0600 的 ~/.config/magpie/web.env 读入显式导出；不写进 home.sessionVariables
+      # (那会落到世界可读的 Nix store 文件)。文件由 magpie-web-key activation 生成。
+      if test -r ~/.config/magpie/web.env
+        set -gx MAGPIE_WEB_KEY (string replace -r '^MAGPIE_WEB_KEY=' "" < ~/.config/magpie/web.env | string trim)
+      end
     '';
 
     # 交互式才需要: prompt 初始化
