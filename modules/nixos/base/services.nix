@@ -19,7 +19,12 @@ let
   '';
 in
 {
-  config = {
+  # config 必须用 mkMerge 组合, 不能用顶层 `//` 浅合并 —— 右操作数同名顶层
+  # 键 (如 `services`) 会整块替换左值。2027-01 实测: headless/desktop 档的
+  # openssh.enable/openFirewall/settings/logind 全被非 minimal 块的 `services`
+  # 覆盖掉 → sshd 单元消失 (22 端口 refused); minimal 块为空所以没事。
+  config = lib.mkMerge [
+    {
     services.openssh.enable = true;
     # ⚠ openFirewall 默认 true 会把 22 偷偷加回 networking.firewall.allowedTCPPorts
     # (全局放行), 让 networking.nix 的来源白名单形同虚设 —— 实测 firewall-start
@@ -46,7 +51,8 @@ in
       HandleLidSwitchExternalPower = "ignore";
       HandleLidSwitchDocked = "ignore";
     };
-  } // lib.optionalAttrs (profile != "minimal") {
+  }
+    (lib.mkIf (profile != "minimal") {
     # 临时密码登录开关: sshd 配置为首次匹配生效 —— 全局 no 先设置, Match 组内
     # 的 yes 只对组成员生效 (非成员无感)。开关本体是组成员的动态增删
     # (ssh-temp-password on|off, 见 ssh-temp-password.nix), 不需要 reload sshd。
@@ -83,11 +89,13 @@ in
       "L+ /usr/lib/libwebkit2gtk-4.1.so.0 - - - - ${magpieNixLdLibs}/lib/libwebkit2gtk-4.1.so.0"
       "L+ /usr/lib/libgtk-3.so.0 - - - - ${magpieNixLdLibs}/lib/libgtk-3.so.0"
     ];
-  } // lib.optionalAttrs (profile == "desktop") {
+  })
+    (lib.mkIf (profile == "desktop") {
     # blueman: GTK 蓝牙管理器/托盘 —— 依赖图形会话与 hardware.bluetooth
     # (仅 desktop-hardware.nix 启用), headless 上是死重, 二轮收紧到 desktop (2027-01)。
     services.blueman.enable = true;
-  } // lib.optionalAttrs (profile == "minimal") {
+  })
+    (lib.mkIf (profile == "minimal") {
     # 文档产物 (nixos 手册 HTML + man 页 + nix manual, 实测 ~70 MiB) 在
     # 最小安装层没有查阅场景; nixos-rebuild 也不依赖它们。
     documentation.enable = false;
@@ -103,5 +111,6 @@ in
       repo = "nixpkgs";
       ref = "nixos-26.11";
     };
-  };
+  })
+  ];
 }

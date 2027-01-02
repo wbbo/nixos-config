@@ -82,16 +82,20 @@
     };
     pull.rebase = true;
     push.autoSetupRemote = true;
-    # 换行符: 检出不转换, 提交时 CRLF → LF (core.autocrlf=input)
-    core.autocrlf = "input";
     diff.algorithm = "histogram";
-  } // lib.optionalAttrs (profile != "minimal") {
-    # nvim / libsecret 仅非 minimal 存在: minimal 下 git 编辑器回落 vi,
-    # HTTPS 凭据不走 keyring (凭据助手包已被裁)。
-    core.editor = "nvim";
-    # HTTPS 凭据存 GNOME keyring (withLibsecret 构建的 git-credential-libsecret);
-    # SSH 协议仓库不受影响
-    credential.helper = "libsecret";
+    # core 段: 换行符 + (非 minimal) 编辑器/凭据助手 —— 不能用顶层 `//` 加可选
+    # core 键 (浅合并会整个替换 core, 丢 autocrlf; 2027-01 修复)
+    core = {
+      # 换行符: 检出不转换, 提交时 CRLF → LF (core.autocrlf=input)
+      autocrlf = "input";
+    } // lib.optionalAttrs (profile != "minimal") {
+      # nvim / libsecret 仅非 minimal 存在: minimal 下 git 编辑器回落 vi,
+      # HTTPS 凭据不走 keyring (凭据助手包已被裁)。
+      editor = "nvim";
+      # HTTPS 凭据存 GNOME keyring (withLibsecret 构建的 git-credential-libsecret);
+      # SSH 协议仓库不受影响
+      credential.helper = "libsecret";
+    };
   };
 
   # git 身份激活钩子: 从 local.nix options 生成 identity include 文件。
